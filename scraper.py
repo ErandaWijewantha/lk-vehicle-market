@@ -113,6 +113,25 @@ def parse_listing(soup, category):
         }
 
 
+def listing_ads(soup, category, page):
+    """Ads on a listing page, or None when `page` is past the last page.
+
+    Past the last page the site quietly serves page 1 again, so we compare the page number
+    it says it served. A page without the ad list (layout change, or a "verify you're human"
+    page sent with HTTP 200) raises Blocked instead of being mistaken for "no more ads".
+    """
+    if soup.select_one("ul.v-list") is None:
+        raise Blocked(f"unexpected page for {category} p{page}: no ad list (layout change or block page?)")
+    cur = soup.select_one(".pagination a.current")
+    served = int(cur.get_text(strip=True)) if cur and cur.get_text(strip=True).isdigit() else 1
+    if served != page:
+        return None
+    ads = list(parse_listing(soup, category))
+    if not ads:
+        raise Blocked(f"unexpected page for {category} p{page}: ad list is empty (layout change?)")
+    return ads
+
+
 def site_total(soup):
     meta = soup.find("meta", attrs={"name": "description"})
     m = re.search(r"([\d,]+)\s+ads", meta.get("content", "")) if meta else None
@@ -123,6 +142,8 @@ def parse_detail(soup):
     rows = {lbl.get_text(strip=True): lbl.find_next_sibling("span").get_text(strip=True)
             for lbl in soup.select(".detail-row .detail-label")
             if lbl.find_next_sibling("span")}
+    if not rows:  # don't mark an ad "done" with empty data
+        raise Blocked("unexpected ad page: no detail rows (layout change or block page?)")
     desc = ""
     for card in soup.select(".more-card"):
         t = card.select_one(".more-card-title")
@@ -198,13 +219,15 @@ def job_fresh(con, f, categories, max_pages, today):
                 break
             if soup is None:
                 break
+            ads = listing_ads(soup, cat, page)
+            if ads is None:  # past the last page
+                break
             if page == 1:
                 con.execute("INSERT OR REPLACE INTO site_totals VALUES (?, ?, ?)", (today, cat, site_total(soup)))
-            ads = list(parse_listing(soup, cat))
             new_here = sum(save_listing_ad(con, ad, today) and not ad["promoted"] for ad in ads)
             new_regular += new_here
             con.commit()
-            if not ads or new_here == 0:  # reached ads we already know
+            if new_here == 0:  # reached ads we already know
                 break
         state(con, cat)
         con.execute("UPDATE backfill_state SET shift_ads = shift_ads + ? WHERE category=?", (new_regular, cat))
@@ -229,8 +252,8 @@ def job_backfill(con, f, categories, budget, today):
             except RuntimeError as e:
                 log.warning("backfill %s p%d: %s", cat, page, e)
                 break
-            ads = list(parse_listing(soup, cat)) if soup else []
-            if not ads:  # past the last page
+            ads = listing_ads(soup, cat, page) if soup else None
+            if ads is None:  # past the last page
                 con.execute("UPDATE backfill_state SET done=1, updated=? WHERE category=?", (today, cat))
                 break
             added += sum(save_listing_ad(con, ad, today) for ad in ads)

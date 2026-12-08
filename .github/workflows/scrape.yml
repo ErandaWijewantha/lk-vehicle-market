@@ -46,6 +46,22 @@ jobs:
             echo "No database release yet: starting with an empty database"
           fi
 
+      - name: Count ads before scraping
+        id: before
+        run: |
+          python -c "import db; print('ads=' + str(db.connect().execute('SELECT COUNT(*) FROM ads').fetchone()[0]))" >> "$GITHUB_OUTPUT"
+
+      # Midnight run: back up the downloaded (known-good) database as this ISO week's copy, keep the newest 4
+      - name: Weekly backup
+        if: github.event.schedule == '30 18 * * *' && steps.before.outputs.ads != '0'
+        run: |
+          WEEK="vehicles-backup-$(date -u +%G-W%V).db"
+          cp data/vehicles.db "data/$WEEK"
+          gh release upload "$DATA_TAG" "data/$WEEK" --clobber
+          gh release view "$DATA_TAG" --json assets --jq '.assets[].name' \
+            | grep '^vehicles-backup-' | sort -r | tail -n +5 \
+            | xargs -r -I{} gh release delete-asset "$DATA_TAG" {} --yes
+
       - name: Scrape
         run: |
           BACKFILL=0
@@ -56,11 +72,34 @@ jobs:
       # runs even if scraping stopped early (blocked), so progress is never lost,
       # but never if the download failed (that would overwrite good data with an empty file)
       - name: Upload database
-        if: always() && steps.download.outcome == 'success'
+        if: always() && steps.download.outcome == 'success' && steps.before.outcome == 'success'
         run: |
-          test -f data/vehicles.db
+          # refuse to replace the release copy with a damaged or shrunken database
+          python - <<'EOF'
+          import sqlite3, sys
+          con = sqlite3.connect("data/vehicles.db")
+          ok = con.execute("PRAGMA integrity_check").fetchone()[0]
+          n = con.execute("SELECT COUNT(*) FROM ads").fetchone()[0]
+          before = int("${{ steps.before.outputs.ads }}")
+          print(f"integrity={ok} ads before={before} after={n}")
+          sys.exit(0 if ok == "ok" and n >= before else 1)
+          EOF
           if ! gh release view "$DATA_TAG" >/dev/null 2>&1; then
             gh release create "$DATA_TAG" --title "Scraped data" \
               --notes "Latest SQLite database (vehicles.db), replaced after every scrape run."
           fi
           gh release upload "$DATA_TAG" data/vehicles.db --clobber
+
+      # GitHub disables scheduled workflows in public repos after 60 days without repo activity.
+      # The database lives in a release (no commits), so add an empty commit every ~30 days.
+      - name: Keep the schedule alive
+        if: github.event.schedule == '30 18 * * *'
+        run: |
+          AGE_DAYS=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          echo "last commit $AGE_DAYS days ago"
+          if [ "$AGE_DAYS" -ge 30 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "keep-alive: scheduled scraping still active"
+            git push
+          fi

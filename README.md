@@ -20,6 +20,18 @@ Every 6 hours (00:00, 06:00, 12:00, 18:00 Sri Lanka time) GitHub Actions runs [s
   It does one category at a time until that category reaches its last page.
 - **Polite pacing.** One request at a time, random 3–8 s gaps, occasional 20–60 s pauses. On HTTP 403/429,
   or 5 errors in a row, the run stops, saves its progress, and the Actions run shows as failed (exit code 2).
+- **Unexpected pages.** A listing page without the ad list, or an ad page without details, also stops the run.
+  That catches site layout changes and "verify you're human" pages served with HTTP 200, instead of saving
+  empty data. Past the last page the site serves page 1 again; the scraper recognises this from the page
+  number the site reports and marks that category's backfill complete.
+
+**Safety on GitHub:**
+- **Upload check.** The database is uploaded only if it passes SQLite's integrity check and has at least as
+  many ads as before the run.
+- **Weekly backups.** Every midnight run saves the database it started with as `vehicles-backup-<ISO week>.db`
+  in the same release, so one copy per week. The newest 4 weeks are kept.
+- **Keep-alive.** GitHub disables scheduled workflows in public repos after 60 days without activity, so the
+  midnight run adds an empty commit when the last commit is 30 or more days old.
 
 ## What gets stored
 
