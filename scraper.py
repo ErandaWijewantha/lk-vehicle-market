@@ -227,6 +227,7 @@ def job_fresh(con, f, categories, max_pages, today):
             new_here = sum(save_listing_ad(con, ad, today) and not ad["promoted"] for ad in ads)
             new_regular += new_here
             con.commit()
+            log.info("fresh %s p%d: %d new", cat, page, new_here)
             if new_here == 0:  # reached ads we already know
                 break
         state(con, cat)
@@ -256,7 +257,9 @@ def job_backfill(con, f, categories, budget, today):
             if ads is None:  # past the last page
                 con.execute("UPDATE backfill_state SET done=1, updated=? WHERE category=?", (today, cat))
                 break
-            added += sum(save_listing_ad(con, ad, today) for ad in ads)
+            new_here = sum(save_listing_ad(con, ad, today) for ad in ads)
+            added += new_here
+            log.info("backfill %s p%d: %d new", cat, page, new_here)
             page += 1
             con.execute("UPDATE backfill_state SET next_page=?, updated=? WHERE category=?", (page, today, cat))
             con.commit()
@@ -282,6 +285,8 @@ def job_details(con, f, limit):
             done += 1
         if i % 10 == 0:
             con.commit()
+        if i % 25 == 0:
+            log.info("details: %d of %d opened", i, len(rows))
     con.commit()
     left = con.execute("SELECT COUNT(*) FROM ads WHERE detail_status='pending'").fetchone()[0]
     log.info("details: %d done, %d gone, %d still queued", done, gone, left)

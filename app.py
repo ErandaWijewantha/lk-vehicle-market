@@ -1,5 +1,9 @@
 """Small web UI over the scraped data.  Run:  python app.py  ->  http://127.0.0.1:5000"""
-from flask import Flask, abort, g, render_template, request
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+from flask import Flask, abort, g, redirect, render_template, request, url_for
 
 import db
 
@@ -91,10 +95,52 @@ def stats():
     return render_template("stats.html", daily=daily, makes=makes, coverage=coverage)
 
 
+ROOT = Path(__file__).parent
+LOG = ROOT / "data" / "scrape.log"
+RESULTS = {0: "finished", 2: "stopped early: the site refused or served an unexpected page (progress saved, try later)"}
+run = {"proc": None, "log_pos": 0, "started": None, "stopped": False}  # the scrape started from this page
+
+
+def running():
+    return run["proc"] is not None and run["proc"].poll() is None
+
+
+@app.route("/run", methods=["GET", "POST"])
+def run_page():
+    if request.method == "POST":
+        if request.form.get("action") == "start" and not running():
+            LOG.parent.mkdir(exist_ok=True)
+            run.update(log_pos=LOG.stat().st_size if LOG.exists() else 0, started=datetime.now(), stopped=False,
+                       proc=subprocess.Popen(
+                           ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "run.ps1")],
+                           cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
+        elif request.form.get("action") == "stop" and running():
+            # /T: also stop the python process that run.ps1 started
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(run["proc"].pid)], capture_output=True)
+            run["proc"].wait()
+            run["stopped"] = True
+        return redirect(url_for("run_page"))
+
+    # log: this run's lines if one was started here, otherwise the end of the log file
+    lines = []
+    if LOG.exists():
+        with open(LOG, encoding="utf-8", errors="replace") as fh:
+            fh.seek(run["log_pos"])
+            lines = fh.read().splitlines()[-300:]
+    status = None
+    if run["proc"] is not None and not running():
+        code = run["proc"].returncode
+        status = "stopped by you" if run["stopped"] else RESULTS.get(code, f"failed (exit code {code})")
+    return render_template("run.html", running=running(), started=run["started"], status=status,
+                           lines=lines, this_run=run["proc"] is not None)
+
+
 @app.template_filter("rs")
 def rs(v):
     return f"Rs. {v:,}" if v else "Negotiable"
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    # no auto-reloader: a reload would forget the scrape started from the Run page
+    app.run(debug=True, use_reloader=False)

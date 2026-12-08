@@ -64,6 +64,9 @@ python -m venv .venv
 - **Ad page**: specs, image gallery, daily price history, and the source and source link
 - **Daily stats**: coverage against the source per category, ads seen, new ads, and average price per day per
   category, plus the top makes
+- **Run scraper**: *Start scrape* runs the same thing as `run.ps1` in the background, *Stop* ends it
+  (progress so far is kept), and the page shows the live log, refreshing every 5 s. Keep the app running
+  until the scrape finishes. Don't also start `run.ps1` in a terminal at the same time.
 
 ## Tuning
 In [run.ps1](run.ps1): `--details 600` (detail pages per run) and `$backfill = 40` (backfill pages per day).
