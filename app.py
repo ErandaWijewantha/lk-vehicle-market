@@ -130,9 +130,10 @@ def running():
 @app.route("/run", methods=["GET", "POST"])
 def run_page():
     if request.method == "POST":
-        if request.form.get("action") == "start" and not running():
+        if request.form.get("action") in ("start", "details") and not running():
+            extra = ["-DetailsOnly"] if request.form["action"] == "details" else []
             run["proc"] = subprocess.Popen(
-                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "run.ps1")],
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "run.ps1"), *extra],
                 cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         elif request.form.get("action") == "stop" and running():
@@ -144,8 +145,10 @@ def run_page():
                            WHERE run_id=(SELECT MAX(run_id) FROM runs) AND status='running'""")
             con.commit()
         return redirect(url_for("run_page"))
-    runs = connect().execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT 50").fetchall()
-    return render_template("run.html", running=running(), runs=runs, starting=running() and not any(
+    con = connect()
+    runs = con.execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT 50").fetchall()
+    queued = con.execute(f"SELECT COUNT(*) FROM ads WHERE detail_status='pending' AND category IN ({ACTIVE})").fetchone()[0]
+    return render_template("run.html", running=running(), runs=runs, queued=queued, starting=running() and not any(
         r["status"] == "running" for r in runs))
 
 

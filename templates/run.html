@@ -10,15 +10,20 @@
   .s-blocked, .s-failed { background:#fee2e2; color:#991b1b; } .s-stopped { background:#f3f4f6; color:#374151; }
 </style>
 <h3>Run scraper</h3>
-<p>One run collects new ads in all categories, opens up to 600 queued ad pages for details, and on the first
+<p><b>Start scrape</b>: one run collects new ads in all categories, opens up to 600 queued ad pages for details, and on the first
    finished run of the day also reads 230 listing pages of the weekly sweep (backfill on its first pass, re-checks every listed ad after). A full run takes about 45–90 minutes.
    Same as <code>.\run.ps1</code>.</p>
+<p><b>Details only</b>: catch-up that opens every queued ad page (specs, images, description, seller claims) and
+   nothing else, about 1 hour per 600 ads. Stop it any time; the rest stays queued.
+   Same as <code>.\run.ps1 -DetailsOnly</code>.</p>
 <form method="post" class="filters" style="align-items:center">
   {% if running %}
     <b>Running</b><span class="muted">page refreshes every 5 s</span>
     <button name="action" value="stop" style="background:#b42318;border-color:#b42318">Stop</button>
   {% else %}
     <button name="action" value="start">Start scrape</button>
+    <button name="action" value="details">Details only</button>
+    <span class="muted">{{ "{:,}".format(queued) }} ads waiting for details (about {{ (queued * 6 / 3600) | round(1) }} hours)</span>
   {% endif %}
 </form>
 

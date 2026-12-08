@@ -80,6 +80,9 @@ python -m venv .venv
 .venv\Scripts\python app.py        # UI at http://127.0.0.1:5000
 ```
 
+**Details catch-up:** `.un.ps1 -DetailsOnly` (or *Details only* on the Run scraper page) opens every queued
+ad page and nothing else, about 1 hour per 600 ads. Stop it any time; the rest stays queued.
+
 **Quick test run:** `.venv\Scripts\python scraper.py --fresh --details 50 --categories cars`
 
 ## UI
