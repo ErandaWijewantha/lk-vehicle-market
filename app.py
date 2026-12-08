@@ -10,6 +10,12 @@ import db
 
 app = Flask(__name__)
 PAGE_SIZE = 48
+# claim filters: label -> SQL condition
+CLAIMS = {"first owner": "owners = 1", "accident-free": "accident_free = 1", "original paint": "original_paint = 1",
+          "service records": "service_records = 1", "leasing offered": "leasing_offered = 1",
+          "lease to settle": "on_finance = 1", "documents clear": "documents_clear = 1", "urgent sale": "urgent = 1",
+          "negotiable": "negotiable = 1", "fixed price": "negotiable = 0", "dealer": "seller_type = 'dealer'",
+          "private seller": "seller_type = 'private'"}
 ACTIVE = ",".join(f"'{c}'" for c in db.CATEGORIES)  # SQL list; paused categories stay stored but hidden
 
 
@@ -46,6 +52,8 @@ def index():
         where.append("delisted IS NULL")
     elif f.get("listed") == "no":
         where.append("delisted IS NOT NULL")
+    if f.get("claim") in CLAIMS:
+        where.append(CLAIMS[f["claim"]])
     if f.get("q"):
         where.append("(title LIKE :q OR model LIKE :q)")
         params["q"] = f"%{f['q']}%"
@@ -64,7 +72,7 @@ def index():
                for c in ("category", "make", "condition", "fuel")}
     dates = [r[0] for r in con.execute("SELECT DISTINCT scrape_date FROM snapshots ORDER BY 1 DESC")]
     return render_template("index.html", ads=ads, total=total, page=page, pages=(total - 1) // PAGE_SIZE + 1,
-                           options=options, dates=dates, f=f, sorts=SORTS)
+                           options=options, dates=dates, f=f, sorts=SORTS, claims=CLAIMS)
 
 
 @app.route("/ad/<ad_id>")
@@ -101,9 +109,14 @@ def stats():
                b.next_page, b.done AS backfill_done, b.cycle
         FROM ads a LEFT JOIN backfill_state b USING(category) WHERE a.category IN ({ACTIVE})
         GROUP BY a.category ORDER BY a.category""").fetchall()
+    detailed = con.execute(f"SELECT COUNT(*) FROM ads WHERE detail_status='done' AND category IN ({ACTIVE})").fetchone()[0]
+    claim_stats = [(label, *con.execute(f"""SELECT COUNT(*), CAST(AVG(price) AS INT) FROM ads
+                                            WHERE detail_status='done' AND category IN ({ACTIVE}) AND {cond}""").fetchone())
+                   for label, cond in CLAIMS.items()]
     paused = con.execute(f"""SELECT category, COUNT(*) n FROM ads WHERE category NOT IN ({ACTIVE})
                              GROUP BY 1 ORDER BY 1""").fetchall()
-    return render_template("stats.html", daily=daily, makes=makes, coverage=coverage, paused=paused)
+    return render_template("stats.html", daily=daily, makes=makes, coverage=coverage, paused=paused,
+                           detailed=detailed, claim_stats=claim_stats)
 
 
 ROOT = Path(__file__).parent

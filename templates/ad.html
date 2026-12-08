@@ -22,6 +22,23 @@
     <table><tr><th>Date</th><th class="num">Price</th></tr>
       {% for h in history %}<tr><td>{{ h.scrape_date }}</td><td class="num">{{ h.price | rs }}</td></tr>{% endfor %}
     </table>
+    <h3>Seller claims <span class="muted">(read from the ad text; not verified, empty = not mentioned)</span></h3>
+    <table>
+      {% set yes = {1: 'yes', 0: 'no'} %}
+      <tr><th>Owners</th><td>{{ {1: 'first owner', 2: 'second owner', 3: 'third owner or more'}.get(ad.owners, '–') }}</td></tr>
+      <tr><th>Accident-free</th><td>{{ yes.get(ad.accident_free, '–') }}</td></tr>
+      <tr><th>Original paint</th><td>{{ yes.get(ad.original_paint, '–') }}</td></tr>
+      <tr><th>Service records / agent maintained</th><td>{{ yes.get(ad.service_records, '–') }}</td></tr>
+      <tr><th>Finance</th><td>{% if ad.on_finance %}lease to settle{% elif ad.documents_clear %}documents clear{% else %}–{% endif %}
+                              {% if ad.leasing_offered %} · leasing offered to buyer{% endif %}</td></tr>
+      <tr><th>Negotiable</th><td>{{ yes.get(ad.negotiable, '–') }}</td></tr>
+      <tr><th>Urgent sale</th><td>{{ yes.get(ad.urgent, '–') }}</td></tr>
+      <tr><th>Seller type (guess)</th><td>{{ ad.seller_type or '–' }}</td></tr>
+      <tr><th>Colour</th><td>{{ ad.colour or '–' }}</td></tr>
+      <tr><th>Variant / grade</th><td>{{ ad.variant or '–' }}</td></tr>
+      <tr><th>Modifications</th><td>{{ ad.modifications or '–' }}</td></tr>
+      <tr><th>Reason for selling</th><td>{{ ad.sell_reason or '–' }}</td></tr>
+    </table>
     {% if ad.description %}<h3>Description</h3><pre>{{ ad.description }}</pre>{% endif %}
   </div>
 </div>

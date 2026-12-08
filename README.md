@@ -58,6 +58,18 @@ SQLite, `data/vehicles.db`:
 
 *Register year isn't a structured field on the site, so it's pulled from the description text when the seller mentions it.
 
+**Seller claims.** [claims.py](claims.py) reads the title and description of each ad with details and fills these
+`ads` columns with what the seller *says* (not verified): `owners`, `accident_free`, `original_paint`,
+`service_records`, `on_finance` (lease still to settle), `leasing_offered` (buyer can get a lease),
+`documents_clear`, `urgent`, `negotiable` (also yes when the site shows no price), `seller_type` (dealer/private,
+a guess from wording such as "(Pvt) Ltd" or "my car"), `colour`, `variant` ("G Grade"), `modifications`,
+`sell_reason`. Empty means not mentioned, not "no". The rules are keyword patterns for English, Singlish and a few
+Sinhala phrases, a first pass before any NLP. After changing them, run `python claims.py` to re-extract every ad,
+and `python test_rules.py` to check the rules and the phone-number removal.
+
+**Phone numbers** are removed from descriptions before saving, in any common format (0771234567, 077-123 4567,
+070 24 70 942, (077)-5469744, +94 77 123 4567, emoji digits). Seller names aren't stored.
+
 **Where the database lives.** Only on your PC, in `data\vehicles.db` (not committed to git).
 
 ## Use it
@@ -71,12 +83,13 @@ python -m venv .venv
 **Quick test run:** `.venv\Scripts\python scraper.py --fresh --details 50 --categories cars`
 
 ## UI
-- **Ads**: filter by scrape day, category, make, condition, fuel, still listed or not, year range, price range, and text search;
+- **Ads**: filter by scrape day, category, make, condition, fuel, seller claim, still listed or not, year range, price range, and text search;
   each card links to the source ad
-- **Ad page**: specs, listing status, days listed, number of price changes and reductions, price history,
+- **Ad page**: specs, seller claims, listing status, days listed, number of price changes and reductions, price history,
   image gallery, and the source and source link
 - **Daily stats**: coverage against the source per category (still listed, no longer listed, sweep pass and
-  position), ads seen, new ads, and average price per day per category, plus the top makes
+  position), how often each seller claim appears and its average price, ads seen, new ads, and average price
+  per day per category, plus the top makes
 - **Run scraper**: *Start scrape* runs the same thing as `run.ps1` in the background, *Stop* ends it
   (progress so far is kept). Below is the history of every run (also runs started from a terminal): when,
   how long, result, what it added, and its log, which updates live while a run is going. Keep the app running

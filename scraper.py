@@ -25,13 +25,20 @@ import time
 import requests
 from bs4 import BeautifulSoup
 
+import claims
 from db import CATEGORIES, connect
 
 BASE = "https://riyasewana.com"
 PER_PAGE = 44
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                          "lk-vehicle-market personal research scraper"}
-PHONE_RE = re.compile(r"(\+?94|0)[\s-]?\d{2}[\s-]?\d{3}[\s-]?\d{4}")
+# Sri Lankan phone numbers: 0 or +94, then 9 digits with any single space, dash or dot between them
+# (0771234567, 077-123 4567, 070 24 70 942, (077)-5469744, +94 77 123 4567). Keycap emoji digits are plain digits first.
+PHONE_RE = re.compile(r"(?<!\d)\(?(?:\+?94|0)(?:[\s.\-()]{0,2}\d){9}(?!\d)")
+
+
+def strip_phones(text):
+    return PHONE_RE.sub("[phone removed]", re.sub("[️⃣]", "", text))
 
 log = logging.getLogger("scraper")
 
@@ -150,7 +157,7 @@ def parse_detail(soup):
         body = card.select_one(".more-card-body")
         if t and body and "Details" in t.get_text():
             desc = body.get_text("\n", strip=True)
-    desc = PHONE_RE.sub("[phone removed]", desc)  # don't store sellers' numbers
+    desc = strip_phones(desc)  # don't store sellers' numbers
     reg = (re.search(r"\breg\w*\W{0,15}((?:19|20)\d{2})\b", desc, re.I)
            or re.search(r"\b((?:19|20)\d{2})\W{0,3}reg", desc, re.I))
     imgs = sorted({abs_url(i) for i in re.findall(r'"((?:https:)?//riyasewana\.com/uploads/[^"]+\.jpg)"', str(soup))})
@@ -302,6 +309,8 @@ def job_details(con, f, limit, categories):
             gone += 1
         else:
             save_detail(con, r["ad_id"], parse_detail(soup))
+            ad = con.execute("SELECT title, description, price FROM ads WHERE ad_id=?", (r["ad_id"],)).fetchone()
+            claims.save(con, r["ad_id"], ad["title"], ad["description"], ad["price"])
             done += 1
         if i % 10 == 0:
             con.commit()

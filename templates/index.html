@@ -8,6 +8,8 @@
   <select name="{{ col }}"><option value="">All {{ col }}</option>
     {% for o in options[col] %}<option {{ 'selected' if f[col] == o }}>{{ o }}</option>{% endfor %}</select>
   {% endfor %}
+  <select name="claim"><option value="">Any seller claim</option>
+    {% for c in claims %}<option {{ 'selected' if f.claim == c }}>{{ c }}</option>{% endfor %}</select>
   <select name="listed"><option value="">Listed or not</option>
     <option value="yes" {{ 'selected' if f.listed == 'yes' }}>Still listed</option>
     <option value="no" {{ 'selected' if f.listed == 'no' }}>No longer listed</option></select>

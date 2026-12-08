@@ -43,7 +43,11 @@ CREATE TABLE IF NOT EXISTS ads (
     first_seen   TEXT NOT NULL,
     last_seen    TEXT NOT NULL,
     detail_status TEXT NOT NULL DEFAULT 'pending',
-    delisted     TEXT              -- date we found it no longer listed (NULL = still listed)
+    delisted     TEXT,             -- date we found it no longer listed (NULL = still listed)
+    -- seller claims from the ad text (claims.py); NULL = not mentioned
+    owners INTEGER, accident_free INTEGER, original_paint INTEGER, service_records INTEGER,
+    on_finance INTEGER, leasing_offered INTEGER, documents_clear INTEGER, urgent INTEGER,
+    negotiable INTEGER, seller_type TEXT, colour TEXT, variant TEXT, modifications TEXT, sell_reason TEXT
 );
 CREATE TABLE IF NOT EXISTS snapshots (
     ad_id       TEXT NOT NULL,
@@ -88,6 +92,11 @@ CREATE INDEX IF NOT EXISTS ix_snap_date ON snapshots(scrape_date);
 """
 
 
+CLAIM_COLUMNS = {c: "INTEGER" for c in ("owners", "accident_free", "original_paint", "service_records", "on_finance",
+                                         "leasing_offered", "documents_clear", "urgent", "negotiable")}
+CLAIM_COLUMNS.update({c: "TEXT" for c in ("seller_type", "colour", "variant", "modifications", "sell_reason")})
+
+
 def connect():
     DB_PATH.parent.mkdir(exist_ok=True)
     con = sqlite3.connect(DB_PATH)
@@ -102,6 +111,10 @@ def connect():
         con.execute("ALTER TABLE ads ADD COLUMN delisted TEXT")
         con.execute("UPDATE ads SET delisted=last_seen WHERE detail_status='gone'")
         con.commit()
+    for col, kind in CLAIM_COLUMNS.items():
+        if col not in cols:
+            con.execute(f"ALTER TABLE ads ADD COLUMN {col} {kind}")
+    con.commit()
     bcols = {r["name"] for r in con.execute("PRAGMA table_info(backfill_state)")}
     if "cycle" not in bcols:
         con.execute("ALTER TABLE backfill_state ADD COLUMN cycle INTEGER NOT NULL DEFAULT 0")
