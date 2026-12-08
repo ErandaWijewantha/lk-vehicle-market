@@ -311,8 +311,20 @@ def main():
 
     con = connect()
     f = Fetcher(a.min_delay, a.max_delay)
-    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date().isoformat()  # Sri Lanka date
-    code = 0
+    lk = dt.timezone(dt.timedelta(hours=5, minutes=30))  # Sri Lanka
+    now = lambda: dt.datetime.now(lk).strftime("%Y-%m-%d %H:%M:%S")
+    today = dt.datetime.now(lk).date().isoformat()
+    counts = lambda: con.execute("""SELECT COUNT(*), COALESCE(SUM(detail_status='done'), 0),
+                                           COALESCE(SUM(detail_status='gone'), 0) FROM ads""").fetchone()
+    before = counts()
+    run_id = con.execute("INSERT INTO runs (started, status, args) VALUES (?, 'running', ?)",
+                         (now(), " ".join(sys.argv[1:]))).lastrowid
+    con.commit()
+    run_log = RunLogHandler(con, run_id)
+    run_log.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%H:%M:%S"))
+    logging.getLogger().addHandler(run_log)
+
+    code, status = 0, "finished"
     try:
         if a.fresh:
             job_fresh(con, f, a.categories, a.fresh_max_pages, today)
@@ -322,12 +334,38 @@ def main():
             job_details(con, f, a.details)
     except Blocked as e:
         log.error("stopping early, site refused or kept failing: %s", e)
-        code = 2
+        code, status = 2, "blocked"
+    except KeyboardInterrupt:
+        log.warning("stopped by user")
+        code, status = 130, "stopped"
+    except Exception:
+        log.exception("run failed")
+        code, status = 1, "failed"
     finally:
         con.commit()
+        log.info("%d requests made", f.requests)
+        logging.getLogger().removeHandler(run_log)
+        after = counts()
+        con.execute("""UPDATE runs SET finished=?, status=?, ads_added=?, details_done=?, ads_gone=?, requests=?
+                       WHERE run_id=?""",
+                    (now(), status, after[0] - before[0], after[1] - before[1], after[2] - before[2], f.requests, run_id))
+        con.commit()
         con.close()
-    log.info("%d requests made", f.requests)
     sys.exit(code)
+
+
+class RunLogHandler(logging.Handler):
+    """Appends each log line to this run's row in the runs table, so the UI can show it live and later."""
+    def __init__(self, con, run_id):
+        super().__init__()
+        self.con, self.run_id = con, run_id
+
+    def emit(self, record):
+        try:
+            self.con.execute("UPDATE runs SET log = log || ? WHERE run_id=?", (self.format(record) + "\n", self.run_id))
+            self.con.commit()
+        except Exception:
+            self.handleError(record)
 
 
 if __name__ == "__main__":

@@ -1,21 +1,47 @@
 {% extends "base.html" %}
 {% block content %}
 {% if running %}<meta http-equiv="refresh" content="5">{% endif %}
+<style>
+  .run { background:var(--card); border:1px solid var(--line); border-radius:8px; margin:8px 0; }
+  .run summary { padding:10px 12px; cursor:pointer; display:flex; gap:16px; flex-wrap:wrap; align-items:center; }
+  .run pre { margin:0 12px 12px; max-height:50vh; overflow:auto; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  .badge { padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; }
+  .s-finished { background:#dcfce7; color:#166534; } .s-running { background:#dbeafe; color:#1e40af; }
+  .s-blocked, .s-failed { background:#fee2e2; color:#991b1b; } .s-stopped { background:#f3f4f6; color:#374151; }
+</style>
 <h3>Run scraper</h3>
 <p>One run collects new ads in all categories, opens up to 600 queued ad pages for details, and on the first
    finished run of the day also reads 40 older listing pages (backfill). A full run takes about 45–90 minutes.
    Same as <code>.\run.ps1</code>.</p>
 <form method="post" class="filters" style="align-items:center">
   {% if running %}
-    <b>Running</b><span class="muted">since {{ started.strftime("%H:%M:%S") }} · page refreshes every 5 s</span>
+    <b>Running</b><span class="muted">page refreshes every 5 s</span>
     <button name="action" value="stop" style="background:#b42318;border-color:#b42318">Stop</button>
   {% else %}
     <button name="action" value="start">Start scrape</button>
-    {% if status %}<span>Last run (started {{ started.strftime("%H:%M") }}): <b>{{ status }}</b></span>{% endif %}
   {% endif %}
 </form>
-<h3>Log {% if this_run %}<span class="muted">(this run)</span>{% else %}<span class="muted">(latest lines of data\scrape.log)</span>{% endif %}</h3>
-<pre id="log" style="max-height:60vh;overflow:auto;font-family:ui-monospace,Consolas,monospace;font-size:12px">{% for l in lines %}{{ l }}
-{% else %}{% if running %}Starting…{% else %}No log yet.{% endif %}{% endfor %}</pre>
-<script>const el = document.getElementById("log"); el.scrollTop = el.scrollHeight;</script>
+
+<h3>Runs</h3>
+{% if starting %}<p class="muted">Starting…</p>{% endif %}
+{% for r in runs %}
+<details class="run" {% if loop.first %}open{% endif %}>
+  <summary>
+    <b>#{{ r.run_id }}</b>
+    <span>{{ r.started }}</span>
+    <span class="badge s-{{ r.status }}">{{ r.status }}</span>
+    <span class="muted">{{ r|duration }}</span>
+    {% if r.ads_added is not none %}
+    <span>{{ "{:,}".format(r.ads_added or 0) }} new ads</span>
+    <span>{{ "{:,}".format(r.details_done or 0) }} detailed</span>
+    <span>{{ "{:,}".format(r.ads_gone or 0) }} removed</span>
+    <span class="muted">{{ "{:,}".format(r.requests or 0) }} requests</span>
+    {% endif %}
+  </summary>
+  <pre>{{ r.log or "No log lines yet." }}</pre>
+</details>
+{% else %}
+<p class="muted">No runs recorded yet.</p>
+{% endfor %}
+<script>document.querySelectorAll(".run[open] pre").forEach(el => el.scrollTop = el.scrollHeight);</script>
 {% endblock %}

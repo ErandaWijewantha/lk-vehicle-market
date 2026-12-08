@@ -43,6 +43,8 @@ SQLite, `data/vehicles.db`:
 - `images`: full-size image URLs per ad (the images themselves aren't downloaded)
 - `backfill_state`: backfill position per category
 - `site_totals`: the site's own ad count per category per day, used for the coverage check
+- `runs`: one row per scraper run, holding start/finish time, result (finished, blocked, stopped, failed),
+  new ads, ads detailed, ads removed, requests, and the run's full log
 
 *Register year isn't a structured field on the site, so it's pulled from the description text when the seller mentions it.
 
@@ -65,7 +67,8 @@ python -m venv .venv
 - **Daily stats**: coverage against the source per category, ads seen, new ads, and average price per day per
   category, plus the top makes
 - **Run scraper**: *Start scrape* runs the same thing as `run.ps1` in the background, *Stop* ends it
-  (progress so far is kept), and the page shows the live log, refreshing every 5 s. Keep the app running
+  (progress so far is kept). Below is the history of every run (also runs started from a terminal): when,
+  how long, result, what it added, and its log, which updates live while a run is going. Keep the app running
   until the scrape finishes. Don't also start `run.ps1` in a terminal at the same time.
 
 ## Tuning

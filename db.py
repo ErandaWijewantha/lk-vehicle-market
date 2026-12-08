@@ -5,6 +5,7 @@ snapshots      price per ad per scrape day
 images         image URLs per ad
 backfill_state per category: where the slow backfill continues next time
 site_totals    the site's own "Over N ads" count per category per day, for coverage checks
+runs           one row per scraper run: times, result, what it added, and its log
 """
 import sqlite3
 from pathlib import Path
@@ -60,6 +61,18 @@ CREATE TABLE IF NOT EXISTS site_totals (
     category    TEXT NOT NULL,
     total       INTEGER,
     PRIMARY KEY (scrape_date, category)
+);
+CREATE TABLE IF NOT EXISTS runs (
+    run_id       INTEGER PRIMARY KEY,
+    started      TEXT NOT NULL,   -- Sri Lanka time
+    finished     TEXT,
+    status       TEXT NOT NULL,   -- running, finished, blocked, stopped, failed
+    args         TEXT,
+    ads_added    INTEGER,
+    details_done INTEGER,
+    ads_gone     INTEGER,
+    requests     INTEGER,
+    log          TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_ads_cat ON ads(category);
 CREATE INDEX IF NOT EXISTS ix_snap_date ON snapshots(scrape_date);

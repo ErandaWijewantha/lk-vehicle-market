@@ -96,9 +96,7 @@ def stats():
 
 
 ROOT = Path(__file__).parent
-LOG = ROOT / "data" / "scrape.log"
-RESULTS = {0: "finished", 2: "stopped early: the site refused or served an unexpected page (progress saved, try later)"}
-run = {"proc": None, "log_pos": 0, "started": None, "stopped": False}  # the scrape started from this page
+run = {"proc": None}  # the scrape started from the Run page
 
 
 def running():
@@ -109,31 +107,29 @@ def running():
 def run_page():
     if request.method == "POST":
         if request.form.get("action") == "start" and not running():
-            LOG.parent.mkdir(exist_ok=True)
-            run.update(log_pos=LOG.stat().st_size if LOG.exists() else 0, started=datetime.now(), stopped=False,
-                       proc=subprocess.Popen(
-                           ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "run.ps1")],
-                           cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
+            run["proc"] = subprocess.Popen(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "run.ps1")],
+                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         elif request.form.get("action") == "stop" and running():
             # /T: also stop the python process that run.ps1 started
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(run["proc"].pid)], capture_output=True)
             run["proc"].wait()
-            run["stopped"] = True
+            con = connect()
+            con.execute("""UPDATE runs SET status='stopped', finished=datetime('now', '+5 hours', '+30 minutes')
+                           WHERE run_id=(SELECT MAX(run_id) FROM runs) AND status='running'""")
+            con.commit()
         return redirect(url_for("run_page"))
+    runs = connect().execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT 50").fetchall()
+    return render_template("run.html", running=running(), runs=runs, starting=running() and not any(
+        r["status"] == "running" for r in runs))
 
-    # log: this run's lines if one was started here, otherwise the end of the log file
-    lines = []
-    if LOG.exists():
-        with open(LOG, encoding="utf-8", errors="replace") as fh:
-            fh.seek(run["log_pos"])
-            lines = fh.read().splitlines()[-300:]
-    status = None
-    if run["proc"] is not None and not running():
-        code = run["proc"].returncode
-        status = "stopped by you" if run["stopped"] else RESULTS.get(code, f"failed (exit code {code})")
-    return render_template("run.html", running=running(), started=run["started"], status=status,
-                           lines=lines, this_run=run["proc"] is not None)
+
+@app.template_filter("duration")
+def duration(r):
+    end = r["finished"] or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    secs = int((datetime.fromisoformat(end) - datetime.fromisoformat(r["started"])).total_seconds())
+    return f"{secs // 3600}h {secs % 3600 // 60:02d}m" if secs >= 3600 else f"{secs // 60}m {secs % 60:02d}s"
 
 
 @app.template_filter("rs")
