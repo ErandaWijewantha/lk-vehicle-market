@@ -12,6 +12,12 @@ from pathlib import Path
 
 DB_PATH = Path(__file__).parent / "data" / "vehicles.db"
 
+# Categories that are scraped and shown in the UI.
+CATEGORIES = ["cars", "suvs", "vans", "motorcycles", "pickups"]
+# Not scraped or shown for now. Their ads already collected stay in the database:
+# move a category back to CATEGORIES to resume it from where it stopped.
+PAUSED = ["three-wheels", "lorries", "heavy-duties"]
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ads (
     ad_id        TEXT PRIMARY KEY,

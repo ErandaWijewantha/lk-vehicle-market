@@ -3,7 +3,9 @@
 Tracks the Sri Lankan used-vehicle market by scraping public ads from [riyasewana.com](https://riyasewana.com)
 whenever you run it, slowly backfilling older ads, and browsing it all in a small web UI.
 
-Categories: cars, suvs, vans, motorcycles, three-wheels, pickups, lorries, heavy-duties.
+Categories: cars, suvs, vans, motorcycles, pickups. Paused for now: three-wheels, lorries, heavy-duties.
+Their ads collected so far stay in the database but aren't scraped or shown; to resume one, move it from
+`PAUSED` to `CATEGORIES` in [db.py](db.py) and it continues from where it stopped.
 
 ## How it works
 

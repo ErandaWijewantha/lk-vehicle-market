@@ -23,11 +23,9 @@ import time
 import requests
 from bs4 import BeautifulSoup
 
-from db import connect
+from db import CATEGORIES, connect
 
 BASE = "https://riyasewana.com"
-CATEGORIES = ["cars", "suvs", "vans", "motorcycles", "three-wheels",
-              "pickups", "lorries", "heavy-duties"]
 PER_PAGE = 44
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                          "lk-vehicle-market personal research scraper"}
@@ -267,9 +265,11 @@ def job_backfill(con, f, categories, budget, today):
         log.info("backfill %s: pages %d-%d, %d ads added", cat, start, page - 1, added)
 
 
-def job_details(con, f, limit):
-    rows = con.execute("""SELECT ad_id, url FROM ads WHERE detail_status='pending'
-                          ORDER BY CAST(substr(ad_id, 6) AS INTEGER) DESC LIMIT ?""", (limit,)).fetchall()
+def job_details(con, f, limit, categories):
+    marks = ",".join("?" * len(categories))
+    rows = con.execute(f"""SELECT ad_id, url FROM ads WHERE detail_status='pending' AND category IN ({marks})
+                           ORDER BY CAST(substr(ad_id, 6) AS INTEGER) DESC LIMIT ?""",
+                       (*categories, limit)).fetchall()
     done = gone = 0
     for i, r in enumerate(rows, 1):
         try:
@@ -288,7 +288,8 @@ def job_details(con, f, limit):
         if i % 25 == 0:
             log.info("details: %d of %d opened", i, len(rows))
     con.commit()
-    left = con.execute("SELECT COUNT(*) FROM ads WHERE detail_status='pending'").fetchone()[0]
+    left = con.execute(f"SELECT COUNT(*) FROM ads WHERE detail_status='pending' AND category IN ({marks})",
+                       categories).fetchone()[0]
     log.info("details: %d done, %d gone, %d still queued", done, gone, left)
 
 
@@ -331,7 +332,7 @@ def main():
         if a.backfill:
             job_backfill(con, f, a.categories, a.backfill, today)
         if a.details:
-            job_details(con, f, a.details)
+            job_details(con, f, a.details, a.categories)
     except Blocked as e:
         log.error("stopping early, site refused or kept failing: %s", e)
         code, status = 2, "blocked"

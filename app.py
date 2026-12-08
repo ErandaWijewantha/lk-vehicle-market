@@ -10,6 +10,7 @@ import db
 
 app = Flask(__name__)
 PAGE_SIZE = 48
+ACTIVE = ",".join(f"'{c}'" for c in db.CATEGORIES)  # SQL list; paused categories stay stored but hidden
 
 
 def connect():
@@ -33,7 +34,7 @@ SORTS = {"newest": "first_seen DESC, ad_id DESC", "price_asc": "price ASC",
 def index():
     con = connect()
     f = request.args
-    where, params = ["1=1"], {}
+    where, params = [f"category IN ({ACTIVE})"], {}
     if f.get("date"):  # ads seen on a given scrape day
         where.append("ad_id IN (SELECT ad_id FROM snapshots WHERE scrape_date=:date)")
         params["date"] = f["date"]
@@ -55,7 +56,7 @@ def index():
     total = con.execute(f"SELECT COUNT(*) FROM ads WHERE {sql_where}", params).fetchone()[0]
     ads = con.execute(f"SELECT * FROM ads WHERE {sql_where} ORDER BY {order} LIMIT {PAGE_SIZE} OFFSET {(page-1)*PAGE_SIZE}",
                       params).fetchall()
-    options = {c: [r[0] for r in con.execute(f"SELECT DISTINCT {c} FROM ads WHERE {c} IS NOT NULL ORDER BY 1")]
+    options = {c: [r[0] for r in con.execute(f"SELECT DISTINCT {c} FROM ads WHERE {c} IS NOT NULL AND category IN ({ACTIVE}) ORDER BY 1")]
                for c in ("category", "make", "condition", "fuel")}
     dates = [r[0] for r in con.execute("SELECT DISTINCT scrape_date FROM snapshots ORDER BY 1 DESC")]
     return render_template("index.html", ads=ads, total=total, page=page, pages=(total - 1) // PAGE_SIZE + 1,
@@ -75,13 +76,13 @@ def ad(ad_id):
 @app.route("/stats")
 def stats():
     con = connect()
-    daily = con.execute("""SELECT s.scrape_date, a.category, COUNT(*) n, CAST(AVG(s.price) AS INT) avg_price,
+    daily = con.execute(f"""SELECT s.scrape_date, a.category, COUNT(*) n, CAST(AVG(s.price) AS INT) avg_price,
                                   SUM(a.first_seen = s.scrape_date) new_ads
-                           FROM snapshots s JOIN ads a USING(ad_id)
+                           FROM snapshots s JOIN ads a USING(ad_id) WHERE a.category IN ({ACTIVE})
                            GROUP BY 1, 2 ORDER BY 1 DESC, 2""").fetchall()
-    makes = con.execute("""SELECT make, COUNT(*) n, CAST(AVG(price) AS INT) avg_price
-                           FROM ads WHERE make IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 20""").fetchall()
-    coverage = con.execute("""
+    makes = con.execute(f"""SELECT make, COUNT(*) n, CAST(AVG(price) AS INT) avg_price
+                           FROM ads WHERE make IS NOT NULL AND category IN ({ACTIVE}) GROUP BY 1 ORDER BY 2 DESC LIMIT 20""").fetchall()
+    coverage = con.execute(f"""
         SELECT a.category,
                (SELECT total FROM site_totals t WHERE t.category = a.category
                 ORDER BY scrape_date DESC LIMIT 1) AS site_total,
@@ -90,9 +91,11 @@ def stats():
                SUM(a.detail_status = 'pending') AS queued,
                SUM(a.detail_status = 'gone') AS gone,
                b.next_page, b.done AS backfill_done
-        FROM ads a LEFT JOIN backfill_state b USING(category)
+        FROM ads a LEFT JOIN backfill_state b USING(category) WHERE a.category IN ({ACTIVE})
         GROUP BY a.category ORDER BY a.category""").fetchall()
-    return render_template("stats.html", daily=daily, makes=makes, coverage=coverage)
+    paused = con.execute(f"""SELECT category, COUNT(*) n FROM ads WHERE category NOT IN ({ACTIVE})
+                             GROUP BY 1 ORDER BY 1""").fetchall()
+    return render_template("stats.html", daily=daily, makes=makes, coverage=coverage, paused=paused)
 
 
 ROOT = Path(__file__).parent
