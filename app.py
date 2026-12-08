@@ -1,12 +1,14 @@
 """Small web UI over the scraped data.  Run:  python app.py  ->  http://127.0.0.1:5000"""
+import csv
+import io
 import re
 import subprocess
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
-from flask import Flask, abort, g, jsonify, redirect, render_template, request, url_for
+from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, stream_with_context, url_for
 
 import db
 
@@ -39,7 +41,7 @@ SORTS = {"newest": "first_seen DESC, ad_id DESC", "price_asc": "price ASC",
          "price_desc": "price DESC", "year_desc": "manufacture_year DESC"}
 
 
-@app.route("/")
+@app.route("/ads")
 def index():
     con = connect()
     f = request.args
@@ -103,7 +105,7 @@ def active_filters(f):
             value = {"yes": "still listed", "no": "no longer listed"}.get(f[key], f[key]) if key == "listed" else f[key]
             if key.startswith("price") and parse_amount(f[key]) is not None:
                 value = rs(parse_amount(f[key]))
-            out.append((label, value, "/?" + urlencode(rest)))
+            out.append((label, value, "/ads?" + urlencode(rest)))
     return out
 
 
@@ -130,7 +132,15 @@ def stats():
                            GROUP BY 1, 2 ORDER BY 1 DESC, 2""").fetchall()
     makes = con.execute(f"""SELECT make, COUNT(*) n, CAST(AVG(price) AS INT) avg_price
                            FROM ads WHERE make IS NOT NULL AND category IN ({ACTIVE}) GROUP BY 1 ORDER BY 2 DESC LIMIT 20""").fetchall()
-    coverage = con.execute(f"""
+    detailed = con.execute(f"SELECT COUNT(*) FROM ads WHERE detail_status='done' AND category IN ({ACTIVE})").fetchone()[0]
+    claim_stats = [(label, *con.execute(f"""SELECT COUNT(*), CAST(AVG(price) AS INT) FROM ads
+                                            WHERE detail_status='done' AND category IN ({ACTIVE}) AND {cond}""").fetchone())
+                   for label, cond in CLAIMS.items()]
+    return render_template("stats.html", daily=daily, makes=makes, detailed=detailed, claim_stats=claim_stats)
+
+
+def coverage_rows(con):
+    return con.execute(f"""
         SELECT a.category,
                (SELECT total FROM site_totals t WHERE t.category = a.category
                 ORDER BY scrape_date DESC LIMIT 1) AS site_total,
@@ -141,14 +151,90 @@ def stats():
                b.next_page, b.done AS backfill_done, b.cycle
         FROM ads a LEFT JOIN backfill_state b USING(category) WHERE a.category IN ({ACTIVE})
         GROUP BY a.category ORDER BY a.category""").fetchall()
-    detailed = con.execute(f"SELECT COUNT(*) FROM ads WHERE detail_status='done' AND category IN ({ACTIVE})").fetchone()[0]
-    claim_stats = [(label, *con.execute(f"""SELECT COUNT(*), CAST(AVG(price) AS INT) FROM ads
-                                            WHERE detail_status='done' AND category IN ({ACTIVE}) AND {cond}""").fetchone())
-                   for label, cond in CLAIMS.items()]
+
+
+# fields that matter for later analysis: (label, SQL that is true when the field is filled, only for detailed ads?)
+FIELDS = [("Price", "price IS NOT NULL", False), ("Manufacture year", "manufacture_year IS NOT NULL", False),
+          ("Mileage", "mileage_km IS NOT NULL", False), ("Location", "location IS NOT NULL", False),
+          ("Make", "make IS NOT NULL", True), ("Model", "model IS NOT NULL", True), ("Gear", "gear IS NOT NULL", True),
+          ("Fuel", "fuel IS NOT NULL", True), ("Engine cc", "engine_cc IS NOT NULL", True),
+          ("Condition", "condition IS NOT NULL", True), ("Description", "description IS NOT NULL", True),
+          ("Photos", "ad_id IN (SELECT ad_id FROM images)", True), ("Register year", "register_year IS NOT NULL", True),
+          ("Variant / grade", "variant IS NOT NULL", True), ("Colour", "colour IS NOT NULL", True),
+          ("Owners", "owners IS NOT NULL", True)]
+
+
+@app.route("/")
+def home():
+    """Collection dashboard: how much of the site is collected, how complete it is, and what to run next."""
+    con = connect()
+    coverage = coverage_rows(con)
+    t = con.execute(f"""SELECT COUNT(*) n, SUM(delisted IS NULL) listed, SUM(detail_status='done') detailed,
+                               SUM(detail_status='pending') queued, SUM(delisted IS NOT NULL) gone,
+                               (SELECT COUNT(*) FROM snapshots s JOIN ads a USING(ad_id) WHERE a.category IN ({ACTIVE})) snaps
+                        FROM ads WHERE category IN ({ACTIVE})""").fetchone()
+    site_total = sum(c["site_total"] or 0 for c in coverage)
+    fields = []
+    for label, cond, needs_detail in FIELDS:
+        scope = "detail_status='done'" if needs_detail else "1=1"
+        base = con.execute(f"SELECT COUNT(*) FROM ads WHERE category IN ({ACTIVE}) AND {scope}").fetchone()[0]
+        n = con.execute(f"SELECT COUNT(*) FROM ads WHERE category IN ({ACTIVE}) AND {scope} AND {cond}").fetchone()[0]
+        fields.append((label, n, base, needs_detail))
+    growth = con.execute(f"""SELECT first_seen d, COUNT(*) n FROM ads WHERE category IN ({ACTIVE})
+                             GROUP BY 1 ORDER BY 1 DESC LIMIT 14""").fetchall()
+    live, busy = run_state(con)
+    runs = con.execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT 5").fetchall()
+    marker = ROOT / "data" / "last_sweep.txt"
+    today = (datetime.utcnow() + timedelta(hours=5, minutes=30)).date().isoformat()
+    sweep_done = marker.exists() and marker.read_text().strip() == today
     paused = con.execute(f"""SELECT category, COUNT(*) n FROM ads WHERE category NOT IN ({ACTIVE})
                              GROUP BY 1 ORDER BY 1""").fetchall()
-    return render_template("stats.html", daily=daily, makes=makes, coverage=coverage, paused=paused,
-                           detailed=detailed, claim_stats=claim_stats)
+    db_mb = db.DB_PATH.stat().st_size / 1e6 if db.DB_PATH.exists() else 0
+    return render_template("home.html", coverage=coverage, t=t, site_total=site_total, fields=fields, growth=growth,
+                           running=busy, runs=runs, sweep_done=sweep_done, paused=paused, db_mb=db_mb,
+                           db_path=db.DB_PATH)
+
+
+EXPORT_COLUMNS = ["ad_id", "source", "url", "category", "title", "make", "model", "variant", "manufacture_year",
+                  "register_year", "mileage_km", "gear", "fuel", "engine_cc", "condition", "colour", "location",
+                  "price", "negotiable", "ad_date", "first_seen", "last_seen", "delisted", "detail_status",
+                  "owners", "accident_free", "original_paint", "service_records", "on_finance", "leasing_offered",
+                  "documents_clear", "urgent", "seller_type", "modifications", "sell_reason", "options", "description"]
+
+
+@app.route("/export/<table>.csv")
+def export(table):
+    """All collected data as CSV for processing elsewhere (Excel, pandas, ...). Includes paused categories."""
+    queries = {"ads": f"SELECT {', '.join(EXPORT_COLUMNS)} FROM ads ORDER BY ad_id",
+               "prices": "SELECT ad_id, scrape_date, price FROM snapshots ORDER BY ad_id, scrape_date",
+               "images": "SELECT ad_id, url FROM images ORDER BY ad_id"}
+    if table not in queries:
+        abort(404)
+    con = db.connect()  # own connection: the response streams after this request's teardown
+
+    def rows():
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        cur = con.execute(queries[table])
+        w.writerow([d[0] for d in cur.description])
+        for r in cur:
+            w.writerow(r)
+            if buf.tell() > 64_000:
+                yield buf.getvalue()
+                buf.seek(0)
+                buf.truncate()
+        yield buf.getvalue()
+        con.close()
+
+    name = f"lk-vehicle-{table}-{date.today().isoformat()}.csv"
+    return Response(
+        stream_with_context(_bom(rows())), mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={name}"})
+
+
+def _bom(gen):
+    yield "\ufeff"  # so Excel opens Sinhala text as UTF-8
+    yield from gen
 
 
 ROOT = Path(__file__).parent

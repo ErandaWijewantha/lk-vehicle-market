@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<p><a href="/" onclick="if (document.referrer.startsWith(location.origin)) { history.back(); return false; }">← Back to ads</a></p>
+<p><a href="/ads" onclick="if (document.referrer.startsWith(location.origin)) { history.back(); return false; }">← Back to ads</a></p>
 <div class="hero">
   <div>
     {% set main = images[0] if images else ad.thumbnail %}

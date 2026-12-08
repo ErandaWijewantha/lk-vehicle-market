@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .kpi .v { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .kpi .l { color:var(--muted); font-size:12px; }
+  .meter { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:6px; }
+  .meter div { height:100%; background:var(--accent); }
+  .next { display:flex; gap:12px; align-items:center; flex-wrap:wrap; border-left:4px solid var(--accent); }
+  .next form { margin-left:auto; display:flex; gap:8px; }
+  td .meter { margin:0; width:120px; display:inline-block; vertical-align:middle; }
+  .spark { display:flex; align-items:flex-end; gap:3px; height:60px; }
+  .spark div { flex:1; background:var(--accent); border-radius:2px 2px 0 0; min-height:2px; position:relative; }
+  .spark div:hover { opacity:.7; }
+</style>
+
+<h2 style="margin-top:4px">Data collection</h2>
+<p class="muted" style="margin-top:0">Gathering riyasewana ads ({{ coverage | map(attribute='category') | join(', ') }}) for analysis later.
+  This page shows how much is collected, how complete it is, and what to run next.</p>
+
+{# ---- what to do next ---- #}
+<div class="panel next">
+  {% if running %}
+    <span><b>A scrape is running.</b> <span class="muted">Follow it on the Run scraper page.</span></span>
+    <form><a class="btn" href="/run">Open Run scraper</a></form>
+  {% elif not sweep_done %}
+    <span><b>Next: run today's regular scrape.</b>
+      <span class="muted">New ads, 600 detail pages and today's 230 re-scan pages are not done yet today.</span></span>
+    <form method="post" action="/run"><button class="btn btn-primary" name="action" value="start">Start scrape</button></form>
+  {% elif t.queued %}
+    <span><b>Today's scrape is done.</b>
+      <span class="muted">{{ "{:,}".format(t.queued) }} ads still need details (about {{ (t.queued * 6 / 3600) | round(1) }} h).</span></span>
+    <form method="post" action="/run"><button class="btn btn-primary" name="action" value="details">Start details catch-up</button></form>
+  {% else %}
+    <span><b>All caught up for today.</b> <span class="muted">Run the regular scrape again tomorrow.</span></span>
+  {% endif %}
+</div>
+
+{# ---- headline numbers ---- #}
+<h3>Overview</h3>
+<div class="kpis">
+  <div class="kpi"><div class="v">{{ "{:,}".format(t.n or 0) }}</div>
+    <div class="l">ads collected{% if site_total %} · site lists {{ "{:,}".format(site_total) }}{% endif %}</div>
+    {% if site_total %}<div class="meter"><div style="width:{{ [100, 100 * (t.listed or 0) / site_total] | min }}%"></div></div>{% endif %}</div>
+  <div class="kpi"><div class="v">{{ "{:.0f}%".format(100 * (t.listed or 0) / site_total) if site_total else '–' }}</div>
+    <div class="l">of the site's current ads collected</div></div>
+  <div class="kpi"><div class="v">{{ "{:,}".format(t.detailed or 0) }}</div>
+    <div class="l">with full details ({{ "{:.0f}%".format(100 * (t.detailed or 0) / t.n) if t.n else '–' }})</div>
+    <div class="meter"><div style="width:{{ 100 * (t.detailed or 0) / t.n if t.n else 0 }}%"></div></div></div>
+  <div class="kpi"><div class="v">{{ "{:,}".format(t.queued or 0) }}</div><div class="l">waiting for details</div></div>
+  <div class="kpi"><div class="v">{{ "{:,}".format(t.gone or 0) }}</div><div class="l">no longer listed (sold or removed)</div></div>
+  <div class="kpi"><div class="v">{{ "{:,}".format(t.snaps or 0) }}</div><div class="l">price observations</div></div>
+</div>
+
+<div class="two">
+  <div>
+    <h3>Coverage by category</h3>
+    <div class="tablewrap"><table>
+      <tr><th>Category</th><th class="num">Site lists</th><th class="num">Collected</th><th>Coverage</th><th class="num">Detailed</th><th>Re-scan</th></tr>
+      {% for c in coverage %}{% set pct = 100 * c.active / c.site_total if c.site_total else 0 %}
+      <tr><td><a href="/ads?category={{ c.category }}">{{ c.category }}</a></td>
+          <td class="num">{{ "{:,}".format(c.site_total) if c.site_total else '–' }}</td>
+          <td class="num">{{ "{:,}".format(c.active) }}</td>
+          <td class="nowrap"><div class="meter"><div style="width:{{ [100, pct] | min }}%"></div></div> {{ "{:.0f}%".format(pct) if c.site_total else '–' }}</td>
+          <td class="num">{{ "{:,}".format(c.detailed) }}</td>
+          <td class="nowrap muted">{% if c.next_page %}pass {{ (c.cycle or 0) + 1 }} · p{{ c.next_page }}{{ ' · backfill' if not c.backfill_done }}{% else %}not started{% endif %}</td></tr>
+      {% endfor %}
+    </table></div>
+    {% if paused %}<p class="muted">Paused, kept in the database: {% for p in paused %}{{ p.category }} ({{ "{:,}".format(p.n) }}){{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
+
+    <h3>New ads collected per day</h3>
+    {% set top = growth | map(attribute='n') | max if growth else 1 %}
+    <div class="panel"><div class="spark">{% for g in growth | reverse %}
+      <div style="height:{{ 100 * g.n / top }}%" title="{{ g.d }}: {{ '{:,}'.format(g.n) }} ads"></div>{% endfor %}</div>
+      <div class="muted" style="display:flex;justify-content:space-between;margin-top:4px">
+        <span>{{ growth[-1].d if growth else '' }}</span><span>{{ growth[0].d if growth else '' }}</span></div></div>
+  </div>
+
+  <div>
+    <h3>Field completeness <span class="muted">share of ads where the field is filled</span></h3>
+    <div class="tablewrap"><table>
+      <tr><th>Field</th><th>Filled</th><th class="num">Ads</th></tr>
+      {% for label, n, base, needs_detail in fields %}{% set pct = 100 * n / base if base else 0 %}
+      <tr><td>{{ label }}{% if needs_detail %} <span class="muted">*</span>{% endif %}</td>
+          <td class="nowrap"><div class="meter"><div style="width:{{ pct }}%"></div></div> {{ "{:.0f}%".format(pct) }}</td>
+          <td class="num">{{ "{:,}".format(n) }}</td></tr>
+      {% endfor %}
+    </table></div>
+    <p class="muted">* out of ads with details opened. Register year, variant, colour and owners come from the
+      seller's text, so they stay low: many sellers don't mention them.</p>
+  </div>
+</div>
+
+<div class="two">
+  <div>
+    <h3>Recent runs <a class="muted" href="/run">all runs →</a></h3>
+    <div class="tablewrap"><table>
+      {% for r in runs %}
+      <tr><td class="nowrap">#{{ r.run_id }} · {{ r.started[5:16] }}</td><td>{{ r.status }}</td>
+          <td class="muted">{{ 'details only' if r.args and '--fresh' not in r.args else 'regular' }}</td>
+          <td class="num">{% if r.ads_added is not none %}+{{ "{:,}".format(r.ads_added) }} ads · {{ "{:,}".format(r.details_done) }} detailed{% endif %}</td></tr>
+      {% else %}<tr><td class="muted">No runs yet.</td></tr>{% endfor %}
+    </table></div>
+  </div>
+  <div>
+    <h3>Get the data</h3>
+    <div class="panel">
+      <p style="margin-top:0">CSV files for processing elsewhere (Excel, pandas, ...). They include the paused categories.</p>
+      <div class="chips" style="gap:8px">
+        <a class="btn btn-primary" href="/export/ads.csv">Ads (one row per ad)</a>
+        <a class="btn" href="/export/prices.csv">Price observations</a>
+        <a class="btn" href="/export/images.csv">Image links</a>
+      </div>
+      <p class="muted" style="margin-bottom:0">Or use the SQLite database directly: <code>{{ db_path }}</code> ({{ "{:.0f}".format(db_mb) }} MB).</p>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -63,8 +63,8 @@
   th { font-weight:600; }
   td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
   table.kv th { width:38%; color:var(--muted); font-weight:500; }
-  .two { display:grid; grid-template-columns:1fr 1fr; gap:20px; align-items:start; }
-  @media (max-width:800px) { .two { grid-template-columns:1fr; } .filters .wide { grid-column:auto; } }
+  .two { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:20px; align-items:start; }
+  @media (max-width:1000px) { .two { grid-template-columns:minmax(0,1fr); } .filters .wide { grid-column:auto; } }
   .panel { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; }
   pre { white-space:pre-wrap; font:inherit; background:var(--card); border:1px solid var(--line); padding:12px; border-radius:8px; margin:0; }
 
@@ -84,8 +84,9 @@
 <header>
   <b>LK Vehicle Market</b>
   {% set p = request.path %}
-  <a href="/" class="{{ 'active' if p == '/' or p.startswith('/ad/') }}">Ads</a>
-  <a href="/stats" class="{{ 'active' if p == '/stats' }}">Daily stats</a>
+  <a href="/" class="{{ 'active' if p == '/' }}">Collection</a>
+  <a href="/ads" class="{{ 'active' if p == '/ads' or p.startswith('/ad/') }}">Ads</a>
+  <a href="/stats" class="{{ 'active' if p == '/stats' }}">Market stats</a>
   <a href="/run" class="{{ 'active' if p == '/run' }}">Run scraper</a>
 </header>
 <main>{% block content %}{% endblock %}</main>

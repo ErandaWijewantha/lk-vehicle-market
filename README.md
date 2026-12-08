@@ -87,14 +87,22 @@ ad page and nothing else, about 1 hour per 600 ads. Stop it any time; the rest s
 **Quick test run:** `.venv\Scripts\python scraper.py --fresh --details 50 --categories cars`
 
 ## UI
-- **Ads**: search by make, model or town (every word must match); dropdown filters apply as soon as you pick
+The goal is collecting ad data for analysis later, so the home page is about the collection, not browsing.
+- **Collection** (home, `/`): what to run next (today's regular scrape, a details catch-up, or nothing), headline
+  numbers (ads collected against what the site lists, how many have full details, how many wait, how many are gone),
+  coverage and re-scan position per category, new ads per day, how often each field is filled, the last runs, and
+  the data downloads.
+- **Get the data**: CSV downloads on the home page, UTF-8 so Excel shows Sinhala text: `/export/ads.csv` (one row
+  per ad, all fields and seller claims, no phone numbers), `/export/prices.csv` (each price seen, per ad and day) and
+  `/export/images.csv` (photo links). They include the paused categories. Or open `data\vehicles.db` with any SQLite
+  tool.
+- **Ads** (`/ads`): search by make, model or town (every word must match); dropdown filters apply as soon as you pick
   them; prices can be typed as `5000000`, `5,000,000`, `50 lakh` or `5m`; less-used filters (condition, fuel, seller
   claim, listing status, day seen, year) are under *More filters*. Active filters show as chips above the results:
   click one to remove it. Click anywhere on a card to open the ad.
 - **Ad page**: photo gallery, price, listing status and key facts up top, then details, seller claims, days listed,
   price changes and price history, and the description.
-- **Daily stats**: coverage against the source per category (still listed, no longer listed, sweep pass and
-  position), how often each seller claim appears and its average price, ads seen, new ads, and average price
+- **Market stats**: how often each seller claim appears and its average price, ads seen, new ads, and average price
   per day per category, plus the top makes.
 - **Run scraper**: start a *regular scrape* or a *details catch-up*, or stop the current run (it asks first; what
   was collected is kept). While a run is going, the page shows a progress bar and time left for detail pages and

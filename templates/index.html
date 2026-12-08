@@ -10,7 +10,7 @@
   <label>Min price (Rs.)<input name="price_min" inputmode="numeric" placeholder="e.g. 30 lakh" value="{{ f.price_min or '' }}"></label>
   <label>Max price (Rs.)<input name="price_max" inputmode="numeric" placeholder="e.g. 5m" value="{{ f.price_max or '' }}"></label>
   <label>Sort<select name="sort">{% for k in sorts %}<option value="{{ k }}" {{ 'selected' if f.sort == k }}>{{ k.replace('_', ' ').replace('asc', '(low to high)').replace('desc', '(high to low)') }}</option>{% endfor %}</select></label>
-  <div class="actions"><button>Filter</button><a href="/">Reset</a></div>
+  <div class="actions"><button>Filter</button><a href="/ads">Reset</a></div>
   <details class="more" {{ 'open' if more }}>
     <summary>More filters{% if more %} (in use){% endif %}</summary>
     <div class="filters inner">
@@ -33,7 +33,7 @@
 
 {% if active %}<div class="chips active-filters">
   {% for label, value, url in active %}<a class="chip" href="{{ url }}" title="Remove this filter">{{ label }}: {{ value }} ✕</a>{% endfor %}
-  {% if active | length > 1 %}<a href="/" class="muted">Clear all</a>{% endif %}
+  {% if active | length > 1 %}<a href="/ads" class="muted">Clear all</a>{% endif %}
 </div>{% endif %}
 <div class="summary"><span><b>{{ "{:,}".format(total) }}</b> ads</span>
   {% if pages > 1 %}<span class="muted">page {{ page }} of {{ "{:,}".format(pages) }}</span>{% endif %}</div>
@@ -54,7 +54,7 @@
 {% else %}<div class="panel" style="grid-column:1/-1;text-align:center">
   <b>No ads match these filters.</b><br>
   <span class="muted">Try removing a filter above{% if f.q %}, or search for fewer words{% endif %}.</span>
-  {% if active %}<p><a href="/">Clear all filters</a></p>{% endif %}
+  {% if active %}<p><a href="/ads">Clear all filters</a></p>{% endif %}
 </div>
 {% endfor %}
 </div>
