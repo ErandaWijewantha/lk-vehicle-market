@@ -159,6 +159,31 @@ def duration(r):
     return f"{secs // 3600}h {secs % 3600 // 60:02d}m" if secs >= 3600 else f"{secs // 60}m {secs % 60:02d}s"
 
 
+@app.template_global()
+def claim_chips(ad):
+    """Short labels for the seller claims an ad makes (for cards and the ad page)."""
+    keys = ad.keys()
+    if "owners" not in keys:
+        return []
+    chips = []
+    if ad["owners"]:
+        chips.append({1: "first owner", 2: "second owner"}.get(ad["owners"], "3+ owners"))
+    for col, label in [("accident_free", "accident-free"), ("original_paint", "original paint"),
+                       ("service_records", "service records"), ("documents_clear", "documents clear"),
+                       ("on_finance", "lease to settle"), ("leasing_offered", "leasing offered"), ("urgent", "urgent sale")]:
+        if ad[col]:
+            chips.append(label)
+    if ad["negotiable"] == 1 and ad["price"]:  # price shown as "Negotiable" already when there's none
+        chips.append("negotiable")
+    elif ad["negotiable"] == 0:
+        chips.append("fixed price")
+    if ad["seller_type"]:
+        chips.append(ad["seller_type"] + " seller")
+    if ad["modifications"]:
+        chips.append(ad["modifications"])
+    return chips
+
+
 @app.template_filter("rs")
 def rs(v):
     return f"Rs. {v:,}" if v else "Negotiable"

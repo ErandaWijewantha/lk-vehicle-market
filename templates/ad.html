@@ -1,47 +1,64 @@
 {% extends "base.html" %}
 {% block content %}
-<p><a href="javascript:history.back()">← Back</a></p>
-<h2 style="margin:0">{{ ad.title }}</h2>
-<p class="price" style="font-size:20px">{{ ad.price | rs }}</p>
-<div class="two">
-  <table>
-    {% for label, key in [('Category','category'), ('Make','make'), ('Model','model'), ('Manufacture year','manufacture_year'),
-                          ('Register year','register_year'), ('Condition','condition'), ('Mileage (km)','mileage_km'),
-                          ('Gear','gear'), ('Fuel','fuel'), ('Engine (cc)','engine_cc'), ('Location','location'),
-                          ('Options','options'), ('Ad date','ad_date'), ('First seen','first_seen'), ('Last seen','last_seen')] %}
-    <tr><th>{{ label }}</th><td>{{ ad[key] if ad[key] is not none else '–' }}</td></tr>
-    {% endfor %}
-    <tr><th>Listing status</th><td>{% if ad.delisted %}No longer listed (since {{ ad.delisted }}){% else %}Listed{% endif %}</td></tr>
-    <tr><th>Days listed</th><td>{{ days }} (first seen to last seen)</td></tr>
-    <tr><th>Price changes</th><td>{{ changes }}{% if changes %} ({{ drops }} reduction{{ 's' if drops != 1 }}){% endif %}</td></tr>
-    <tr><th>Source</th><td>{{ ad.source }}</td></tr>
-    <tr><th>Source link</th><td><a href="{{ ad.url }}" target="_blank" rel="noopener" style="word-break:break-all">{{ ad.url }}</a></td></tr>
-  </table>
+<p><a href="javascript:history.back()">← Back to ads</a></p>
+<div class="hero">
   <div>
-    <h3 style="margin-top:0">Price history (each day the ad was seen)</h3>
+    {% set main = images[0] if images else ad.thumbnail %}
+    {% if main %}<img id="main-img" class="main-img" src="{{ main }}" alt="">{% endif %}
+    {% if images | length > 1 %}<div class="thumbs">{% for u in images %}
+      <img src="{{ u }}" alt="" loading="lazy" onclick="document.getElementById('main-img').src=this.src">{% endfor %}</div>{% endif %}
+  </div>
+  <div class="panel">
+    <h2>{{ ad.title }}</h2>
+    <div class="price" style="font-size:22px">{{ ad.price | rs }}</div>
+    <div class="chips" style="margin-top:6px">
+      {% if ad.delisted %}<span class="chip bad">No longer listed since {{ ad.delisted }}</span>{% else %}<span class="chip good">Listed</span>{% endif %}
+      {% if ad.detail_status == 'pending' %}<span class="chip">Details not opened yet</span>{% endif %}
+    </div>
+    <div class="facts">
+      <div><span>Year</span>{{ ad.manufacture_year or '–' }}{% if ad.register_year %} (reg. {{ ad.register_year }}){% endif %}</div>
+      <div><span>Mileage</span>{{ "{:,} km".format(ad.mileage_km) if ad.mileage_km else '–' }}</div>
+      <div><span>Gear</span>{{ ad.gear or '–' }}</div>
+      <div><span>Fuel</span>{{ ad.fuel or '–' }}</div>
+      <div><span>Engine</span>{{ "{:,} cc".format(ad.engine_cc) if ad.engine_cc else '–' }}</div>
+      <div><span>Location</span>{{ ad.location or '–' }}</div>
+    </div>
+    <a class="btn btn-primary" href="{{ ad.url }}" target="_blank" rel="noopener">View on {{ ad.source }} ↗</a>
+  </div>
+</div>
+
+<div class="two">
+  <div>
+    <h3>Details</h3>
+    <table class="kv">
+      {% for label, key in [('Category','category'), ('Make','make'), ('Model','model'), ('Variant / grade','variant'),
+                            ('Condition','condition'), ('Colour','colour'), ('Options','options'), ('Ad date (site)','ad_date')] %}
+      <tr><th>{{ label }}</th><td>{{ ad[key] if ad[key] is not none else '–' }}</td></tr>
+      {% endfor %}
+      <tr><th>Source link</th><td><a href="{{ ad.url }}" target="_blank" rel="noopener" style="word-break:break-all">{{ ad.url }}</a></td></tr>
+    </table>
+
+    <h3>Seller claims <span class="muted">from the ad text, not verified</span></h3>
+    {% set cl = claim_chips(ad) %}
+    {% if ad.detail_status == 'pending' %}<p class="muted">Not read yet: the ad page hasn't been opened for details.</p>
+    {% elif cl %}<div class="chips">{% for c in cl %}<span class="chip good">{{ c }}</span>{% endfor %}</div>
+      {% if ad.sell_reason %}<p>Reason for selling: {{ ad.sell_reason }}</p>{% endif %}
+    {% else %}<p class="muted">The seller doesn't mention any of the tracked claims.</p>{% endif %}
+  </div>
+  <div>
+    <h3>Market</h3>
+    <table class="kv">
+      <tr><th>First seen</th><td>{{ ad.first_seen }}</td></tr>
+      <tr><th>Last seen</th><td>{{ ad.last_seen }}</td></tr>
+      <tr><th>Days listed</th><td>{{ days }}</td></tr>
+      <tr><th>Price changes</th><td>{{ changes }}{% if changes %} ({{ drops }} reduction{{ 's' if drops != 1 }}){% endif %}</td></tr>
+    </table>
+    <h3>Price history <span class="muted">each day the ad was seen</span></h3>
     <table><tr><th>Date</th><th class="num">Price</th></tr>
       {% for h in history %}<tr><td>{{ h.scrape_date }}</td><td class="num">{{ h.price | rs }}</td></tr>{% endfor %}
     </table>
-    <h3>Seller claims <span class="muted">(read from the ad text; not verified, empty = not mentioned)</span></h3>
-    <table>
-      {% set yes = {1: 'yes', 0: 'no'} %}
-      <tr><th>Owners</th><td>{{ {1: 'first owner', 2: 'second owner', 3: 'third owner or more'}.get(ad.owners, '–') }}</td></tr>
-      <tr><th>Accident-free</th><td>{{ yes.get(ad.accident_free, '–') }}</td></tr>
-      <tr><th>Original paint</th><td>{{ yes.get(ad.original_paint, '–') }}</td></tr>
-      <tr><th>Service records / agent maintained</th><td>{{ yes.get(ad.service_records, '–') }}</td></tr>
-      <tr><th>Finance</th><td>{% if ad.on_finance %}lease to settle{% elif ad.documents_clear %}documents clear{% else %}–{% endif %}
-                              {% if ad.leasing_offered %} · leasing offered to buyer{% endif %}</td></tr>
-      <tr><th>Negotiable</th><td>{{ yes.get(ad.negotiable, '–') }}</td></tr>
-      <tr><th>Urgent sale</th><td>{{ yes.get(ad.urgent, '–') }}</td></tr>
-      <tr><th>Seller type (guess)</th><td>{{ ad.seller_type or '–' }}</td></tr>
-      <tr><th>Colour</th><td>{{ ad.colour or '–' }}</td></tr>
-      <tr><th>Variant / grade</th><td>{{ ad.variant or '–' }}</td></tr>
-      <tr><th>Modifications</th><td>{{ ad.modifications or '–' }}</td></tr>
-      <tr><th>Reason for selling</th><td>{{ ad.sell_reason or '–' }}</td></tr>
-    </table>
-    {% if ad.description %}<h3>Description</h3><pre>{{ ad.description }}</pre>{% endif %}
   </div>
 </div>
-<h3>Images ({{ images | length }})</h3>
-<div class="gallery">{% for u in images %}<a href="{{ u }}" target="_blank"><img src="{{ u }}" loading="lazy" alt=""></a>{% endfor %}</div>
+
+{% if ad.description %}<h3>Description</h3><pre>{{ ad.description }}</pre>{% endif %}
 {% endblock %}

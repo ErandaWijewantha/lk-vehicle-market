@@ -5,37 +5,86 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LK Vehicle Market</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e5e7eb; --accent:#1f6feb; }
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e5e7eb; --accent:#1f6feb;
+          --good-bg:#dcfce7; --good:#166534; --bad-bg:#fee2e2; --bad:#991b1b; --chip:#eef2f7; }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
-  header { background:var(--card); border-bottom:1px solid var(--line); padding:12px 24px; display:flex; gap:24px; align-items:center; }
-  header b { font-size:16px; }
-  header a { color:var(--muted); text-decoration:none; } header a:hover { color:var(--accent); }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:0 24px; display:flex; gap:4px; align-items:center;
+           position:sticky; top:0; z-index:5; }
+  header b { font-size:16px; margin-right:20px; padding:12px 0; }
+  header a { color:var(--muted); text-decoration:none; padding:14px 12px; border-bottom:2px solid transparent; }
+  header a:hover { color:var(--text); }
+  header a.active { color:var(--accent); border-bottom-color:var(--accent); font-weight:600; }
   main { max-width:1200px; margin:0 auto; padding:20px 24px; }
+  body { overflow-x:hidden; } table { display:table; } .tablewrap { overflow-x:auto; }
   a { color:var(--accent); }
-  .filters { display:flex; flex-wrap:wrap; gap:8px; background:var(--card); padding:12px; border:1px solid var(--line); border-radius:8px; }
-  .filters input, .filters select, .filters button { padding:6px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; }
-  .filters input[type=number] { width:100px; }
-  .filters button { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:14px; margin-top:16px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; text-decoration:none; color:inherit; }
-  .card:hover { border-color:var(--accent); }
-  .card img { width:100%; aspect-ratio:4/3; object-fit:cover; background:#eee; display:block; }
-  .card .body { padding:10px; }
-  .price { font-weight:600; font-variant-numeric:tabular-nums; }
+  h2 { margin:0 0 4px; } h3 { margin:24px 0 8px; }
   .muted { color:var(--muted); font-size:12px; }
-  .pager { margin:20px 0; display:flex; gap:12px; align-items:center; }
+  .nowrap { white-space:nowrap; }
+
+  /* filters */
+  .filters { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px 12px; background:var(--card);
+             padding:14px; border:1px solid var(--line); border-radius:8px; align-items:end; }
+  .filters label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+  .filters .wide { grid-column:span 2; }
+  .filters input, .filters select, .filters button, .btn { padding:7px 8px; border:1px solid var(--line); border-radius:6px; font:inherit;
+                                                           background:#fff; color:var(--text); width:100%; }
+  .filters .actions { display:flex; gap:8px; align-items:center; }
+  .filters .actions button { width:auto; padding:7px 18px; }
+  .filters .more { grid-column:1 / -1; }
+  .filters .more summary { cursor:pointer; color:var(--accent); font-size:13px; }
+  .filters.inner { border:0; padding:10px 0 0; background:none; }
+  .btn-primary, .filters button { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; }
+  .btn { display:inline-block; width:auto; text-decoration:none; cursor:pointer; }
+
+  /* cards */
+  .summary { display:flex; justify-content:space-between; align-items:center; margin:16px 0 0; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:14px; margin-top:10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; display:flex; flex-direction:column; }
+  .card:hover { border-color:var(--accent); }
+  .card .img { position:relative; display:block; }
+  .card img { width:100%; aspect-ratio:4/3; object-fit:cover; background:#eee; display:block; }
+  .card .img .chip { position:absolute; top:8px; left:8px; }
+  .card .body { padding:10px 12px; display:flex; flex-direction:column; gap:3px; flex:1; }
+  .card .title { color:inherit; text-decoration:none; font-weight:500; }
+  .card .foot { margin-top:auto; padding-top:6px; }
+  .price { font-weight:700; font-variant-numeric:tabular-nums; font-size:15px; }
+  .chips { display:flex; flex-wrap:wrap; gap:4px; }
+  .chip { display:inline-block; padding:1px 8px; border-radius:10px; font-size:11px; background:var(--chip); color:#374151; white-space:nowrap; }
+  .chip.good { background:var(--good-bg); color:var(--good); } .chip.bad { background:var(--bad-bg); color:var(--bad); }
+  .pager { margin:20px 0; display:flex; gap:12px; align-items:center; justify-content:center; }
+
+  /* tables */
   table { border-collapse:collapse; background:var(--card); width:100%; border:1px solid var(--line); }
-  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); }
-  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
-  .gallery { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:8px; }
-  .gallery img { width:100%; border-radius:6px; }
-  .two { display:grid; grid-template-columns:1fr 1fr; gap:20px; } @media (max-width:800px) { .two { grid-template-columns:1fr; } }
-  pre { white-space:pre-wrap; font:inherit; background:var(--card); border:1px solid var(--line); padding:12px; border-radius:8px; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-weight:600; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  table.kv th { width:38%; color:var(--muted); font-weight:500; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:20px; align-items:start; }
+  @media (max-width:800px) { .two { grid-template-columns:1fr; } .filters .wide { grid-column:auto; } }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; }
+  pre { white-space:pre-wrap; font:inherit; background:var(--card); border:1px solid var(--line); padding:12px; border-radius:8px; margin:0; }
+
+  /* ad page */
+  .hero { display:grid; grid-template-columns:3fr 2fr; gap:20px; align-items:start; }
+  @media (max-width:800px) { .hero { grid-template-columns:1fr; } }
+  .hero .main-img { width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:8px; background:#eee; display:block; }
+  .thumbs { display:flex; gap:6px; overflow-x:auto; margin-top:6px; }
+  .thumbs img { width:72px; height:54px; object-fit:cover; border-radius:4px; cursor:pointer; border:2px solid transparent; }
+  .thumbs img:hover { border-color:var(--accent); }
+  .facts { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0; }
+  .facts div { background:var(--bg); border-radius:6px; padding:6px 10px; }
+  .facts span { display:block; font-size:11px; color:var(--muted); }
 </style>
 </head>
 <body>
-<header><b>🇱🇰 LK Vehicle Market</b><a href="/">Ads</a><a href="/stats">Daily stats</a><a href="/run">Run scraper</a></header>
+<header>
+  <b>LK Vehicle Market</b>
+  {% set p = request.path %}
+  <a href="/" class="{{ 'active' if p == '/' or p.startswith('/ad/') }}">Ads</a>
+  <a href="/stats" class="{{ 'active' if p == '/stats' }}">Daily stats</a>
+  <a href="/run" class="{{ 'active' if p == '/run' }}">Run scraper</a>
+</header>
 <main>{% block content %}{% endblock %}</main>
 </body>
 </html>

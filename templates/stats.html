@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h3>Coverage against source</h3>
-<table>
+<div class="tablewrap"><table>
   <tr><th>Category</th><th class="num">Site says</th><th class="num">Active ads here</th><th class="num">Coverage</th>
       <th class="num">With details</th><th class="num">Detail queue</th><th class="num">No longer listed</th><th>Sweep</th></tr>
   {% for c in coverage %}
@@ -12,9 +12,9 @@
       <td class="num">{{ "{:,}".format(c.detailed) }}</td>
       <td class="num">{{ "{:,}".format(c.queued) }}</td>
       <td class="num">{{ "{:,}".format(c.gone) }}</td>
-      <td>{% if c.next_page %}pass {{ (c.cycle or 0) + 1 }}{{ " (backfill)" if not c.backfill_done }}, next page {{ c.next_page }}{% else %}not started{% endif %}</td></tr>
+      <td>{% if c.next_page %}pass {{ (c.cycle or 0) + 1 }} · page {{ c.next_page }}{% if not c.backfill_done %} <span class="chip">backfill</span>{% endif %}{% else %}not started{% endif %}</td></tr>
   {% endfor %}
-</table>
+</table></div>
 {% if paused %}<p class="muted">Paused (not scraped or shown, kept in the database):
   {% for p in paused %}{{ p.category }} ({{ "{:,}".format(p.n) }} ads){{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
 <p class="muted">"Site says" is the ad count riyasewana shows for the category. "No longer listed": the ad page was gone, or the ad wasn't seen during a full sweep (sold or removed).
@@ -35,7 +35,7 @@
     <h3>Per day, per category</h3>
     <table><tr><th>Date</th><th>Category</th><th class="num">Ads seen</th><th class="num">New</th><th class="num">Avg price</th></tr>
     {% for r in daily %}
-      <tr><td><a href="/?date={{ r.scrape_date }}">{{ r.scrape_date }}</a></td>
+      <tr><td class="nowrap"><a href="/?date={{ r.scrape_date }}">{{ r.scrape_date }}</a></td>
           <td><a href="/?date={{ r.scrape_date }}&category={{ r.category }}">{{ r.category }}</a></td>
           <td class="num">{{ r.n }}</td><td class="num">{{ r.new_ads }}</td><td class="num">{{ r.avg_price | rs }}</td></tr>
     {% endfor %}
