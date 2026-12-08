@@ -1,9 +1,12 @@
 """Small web UI over the scraped data.  Run:  python app.py  ->  http://127.0.0.1:5000"""
+import re
 import subprocess
+import time
 from datetime import date, datetime
 from pathlib import Path
+from urllib.parse import urlencode
 
-from flask import Flask, abort, g, redirect, render_template, request, url_for
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, url_for
 
 import db
 
@@ -54,14 +57,15 @@ def index():
         where.append("delisted IS NOT NULL")
     if f.get("claim") in CLAIMS:
         where.append(CLAIMS[f["claim"]])
-    if f.get("q"):
-        where.append("(title LIKE :q OR model LIKE :q)")
-        params["q"] = f"%{f['q']}%"
+    for i, word in enumerate(f.get("q", "").split()):  # every word must match title, make, model or location
+        where.append(f"(title LIKE :q{i} OR make LIKE :q{i} OR model LIKE :q{i} OR location LIKE :q{i})")
+        params[f"q{i}"] = f"%{word}%"
     for col, key, op in (("manufacture_year", "year_min", ">="), ("manufacture_year", "year_max", "<="),
                          ("price", "price_min", ">="), ("price", "price_max", "<=")):
-        if f.get(key, "").isdigit():
+        n = parse_amount(f.get(key, ""))
+        if n is not None:
             where.append(f"{col} {op} :{key}")
-            params[key] = int(f[key])
+            params[key] = n
     sql_where = " AND ".join(where)
     page = max(int(f.get("page", 1) or 1), 1)
     order = SORTS.get(f.get("sort"), SORTS["newest"])
@@ -72,7 +76,35 @@ def index():
                for c in ("category", "make", "condition", "fuel")}
     dates = [r[0] for r in con.execute("SELECT DISTINCT scrape_date FROM snapshots ORDER BY 1 DESC")]
     return render_template("index.html", ads=ads, total=total, page=page, pages=(total - 1) // PAGE_SIZE + 1,
-                           options=options, dates=dates, f=f, sorts=SORTS, claims=CLAIMS)
+                           options=options, dates=dates, f=f, sorts=SORTS, claims=CLAIMS, active=active_filters(f))
+
+
+FILTER_LABELS = {"q": "Search", "category": "Category", "make": "Make", "condition": "Condition", "fuel": "Fuel",
+                 "claim": "Claim", "listed": "Listing", "date": "Seen on", "year_min": "Year from", "year_max": "Year to",
+                 "price_min": "Min price", "price_max": "Max price"}
+
+
+def parse_amount(text):
+    """'5000000', '5,000,000', '50 lakh', '50l', '5m', '5.5 million' -> int; anything else -> None."""
+    t = text.lower().replace(",", "").replace(" ", "")
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)(lakhs?|l|million|mn|m)?", t)
+    if not m:
+        return None
+    mult = {"l": 100_000, "lakh": 100_000, "lakhs": 100_000, "m": 1_000_000, "mn": 1_000_000, "million": 1_000_000}
+    return int(float(m.group(1)) * mult.get(m.group(2), 1))
+
+
+def active_filters(f):
+    """[(label, value, url without that filter)] for the chips above the results."""
+    out = []
+    for key, label in FILTER_LABELS.items():
+        if f.get(key):
+            rest = {k: v for k, v in f.items() if k not in (key, "page") and v}
+            value = {"yes": "still listed", "no": "no longer listed"}.get(f[key], f[key]) if key == "listed" else f[key]
+            if key.startswith("price") and parse_amount(f[key]) is not None:
+                value = rs(parse_amount(f[key]))
+            out.append((label, value, "/?" + urlencode(rest)))
+    return out
 
 
 @app.route("/ad/<ad_id>")
@@ -120,36 +152,91 @@ def stats():
 
 
 ROOT = Path(__file__).parent
-run = {"proc": None}  # the scrape started from the Run page
+run = {"launched": 0.0}  # when the Run page last launched run.ps1 (until its scraper registers itself)
+NOW_LK = "datetime('now', '+5 hours', '+30 minutes')"
 
 
-def running():
-    return run["proc"] is not None and run["proc"].poll() is None
+def pid_alive(pid):
+    if not pid:
+        return False
+    out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True).stdout
+    return f'"{pid}"' in out
+
+
+def live_run(con):
+    """The run whose scraper process is alive (started here, from a terminal, or before an app restart).
+    Runs marked running whose process is gone were killed: they're marked interrupted."""
+    live = None
+    for r in con.execute("SELECT run_id, pid FROM runs WHERE status='running' ORDER BY run_id DESC").fetchall():
+        if live is None and pid_alive(r["pid"]):
+            live = r
+        else:
+            con.execute(f"UPDATE runs SET status='interrupted', finished={NOW_LK} WHERE run_id=?", (r["run_id"],))
+    con.commit()
+    return live
+
+
+def starting():
+    """run.ps1 launched from this page in the last 30 s but its scraper hasn't registered a run yet."""
+    return time.time() - run["launched"] < 30
+
+
+def launch_detached(args):
+    """Starts run.ps1 through Windows' process service (WMI), so it isn't a child of this app:
+    stopping or restarting the app doesn't stop the scrape."""
+    cmdline = subprocess.list2cmdline(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
+                                       "-File", str(ROOT / "run.ps1"), *args])
+    q = lambda v: "'" + str(v).replace("'", "''") + "'"
+    ps = (f"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments "
+          f"@{{CommandLine={q(cmdline)}; CurrentDirectory={q(ROOT)}}}; exit $r.ReturnValue")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return r.returncode == 0
+
+
+def run_state(con):
+    live = live_run(con)
+    if live is not None:
+        run["launched"] = 0.0
+    return live, live is not None or starting()
 
 
 @app.route("/run", methods=["GET", "POST"])
 def run_page():
+    con = connect()
+    live, busy = run_state(con)
     if request.method == "POST":
-        if request.form.get("action") in ("start", "details") and not running():
-            extra = ["-DetailsOnly"] if request.form["action"] == "details" else []
-            run["proc"] = subprocess.Popen(
-                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "run.ps1"), *extra],
-                cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        elif request.form.get("action") == "stop" and running():
-            # /T: also stop the python process that run.ps1 started
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(run["proc"].pid)], capture_output=True)
-            run["proc"].wait()
-            con = connect()
-            con.execute("""UPDATE runs SET status='stopped', finished=datetime('now', '+5 hours', '+30 minutes')
-                           WHERE run_id=(SELECT MAX(run_id) FROM runs) AND status='running'""")
+        action = request.form.get("action")
+        if action in ("start", "details") and not busy:
+            if launch_detached(["-DetailsOnly"] if action == "details" else []):
+                run["launched"] = time.time()
+        elif action == "stop" and live:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(live["pid"])], capture_output=True)
+            con.execute(f"UPDATE runs SET status='stopped', finished={NOW_LK} WHERE run_id=?", (live["run_id"],))
             con.commit()
         return redirect(url_for("run_page"))
-    con = connect()
     runs = con.execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT 50").fetchall()
-    queued = con.execute(f"SELECT COUNT(*) FROM ads WHERE detail_status='pending' AND category IN ({ACTIVE})").fetchone()[0]
-    return render_template("run.html", running=running(), runs=runs, queued=queued, starting=running() and not any(
-        r["status"] == "running" for r in runs))
+    return render_template("run.html", running=busy, runs=runs, queued=queued_count(con),
+                           starting=busy and live is None)
+
+
+def queued_count(con):
+    return con.execute(f"SELECT COUNT(*) FROM ads WHERE detail_status='pending' AND category IN ({ACTIVE})").fetchone()[0]
+
+
+@app.route("/run/status")
+def run_status():
+    """Polled by the Run page every few seconds while a run is going."""
+    con = connect()
+    live, busy = run_state(con)
+    r = con.execute("SELECT * FROM runs WHERE run_id=?", (live["run_id"],)).fetchone() if live else None
+    progress = None
+    if r:
+        m = re.findall(r"details: (\d+) of (\d+) opened", r["log"])
+        if m:
+            progress = [int(m[-1][0]), int(m[-1][1])]
+    return jsonify(running=busy, run_id=r["run_id"] if r else None, log=r["log"][-20000:] if r else "",
+                   duration=duration(r) if r else "", progress=progress, queued=queued_count(con))
 
 
 @app.template_filter("duration")
@@ -190,5 +277,5 @@ def rs(v):
 
 
 if __name__ == "__main__":
-    # no auto-reloader: a reload would forget the scrape started from the Run page
+    # no auto-reloader: it would restart the app on every code change while you browse
     app.run(debug=True, use_reloader=False)

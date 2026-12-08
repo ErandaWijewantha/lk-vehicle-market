@@ -80,23 +80,28 @@ python -m venv .venv
 .venv\Scripts\python app.py        # UI at http://127.0.0.1:5000
 ```
 
-**Details catch-up:** `.un.ps1 -DetailsOnly` (or *Details only* on the Run scraper page) opens every queued
+**Details catch-up:** `.
+un.ps1 -DetailsOnly` (or *Details only* on the Run scraper page) opens every queued
 ad page and nothing else, about 1 hour per 600 ads. Stop it any time; the rest stays queued.
 
 **Quick test run:** `.venv\Scripts\python scraper.py --fresh --details 50 --categories cars`
 
 ## UI
-- **Ads**: filter by scrape day, category, make, condition, fuel, seller claim, still listed or not, year range, price range, and text search;
-  each card links to the source ad
-- **Ad page**: specs, seller claims, listing status, days listed, number of price changes and reductions, price history,
-  image gallery, and the source and source link
+- **Ads**: search by make, model or town (every word must match); dropdown filters apply as soon as you pick
+  them; prices can be typed as `5000000`, `5,000,000`, `50 lakh` or `5m`; less-used filters (condition, fuel, seller
+  claim, listing status, day seen, year) are under *More filters*. Active filters show as chips above the results:
+  click one to remove it. Click anywhere on a card to open the ad.
+- **Ad page**: photo gallery, price, listing status and key facts up top, then details, seller claims, days listed,
+  price changes and price history, and the description.
 - **Daily stats**: coverage against the source per category (still listed, no longer listed, sweep pass and
   position), how often each seller claim appears and its average price, ads seen, new ads, and average price
-  per day per category, plus the top makes
-- **Run scraper**: *Start scrape* runs the same thing as `run.ps1` in the background, *Stop* ends it
-  (progress so far is kept). Below is the history of every run (also runs started from a terminal): when,
-  how long, result, what it added, and its log, which updates live while a run is going. Keep the app running
-  until the scrape finishes. Don't also start `run.ps1` in a terminal at the same time.
+  per day per category, plus the top makes.
+- **Run scraper**: start a *regular scrape* or a *details catch-up*, or stop the current run (it asks first; what
+  was collected is kept). While a run is going, the page shows a progress bar and time left for detail pages and
+  follows the log live, without reloading. Scrapes started here run on their own (through Windows' process service),
+  so closing the page or restarting the app doesn't stop them; the page picks a running scrape up again, also one
+  started from a terminal. A run whose process died is marked *interrupted*. Below is the history of every run with
+  its result, what it added, and its log.
 
 ## Tuning
 In [run.ps1](run.ps1): `--details 600` (detail pages per run) and `$sweep = 230` (sweep pages per day; lower

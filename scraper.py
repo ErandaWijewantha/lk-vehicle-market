@@ -15,6 +15,7 @@ or repeated errors the run stops, keeping everything saved so far, and exits wit
 Usage:  python scraper.py --fresh --details 600 [--sweep 230]
 """
 import argparse
+import os
 import datetime as dt
 import logging
 import random
@@ -348,8 +349,8 @@ def main():
     counts = lambda: con.execute("""SELECT COUNT(*), COALESCE(SUM(detail_status='done'), 0),
                                            COALESCE(SUM(detail_status='gone'), 0) FROM ads""").fetchone()
     before = counts()
-    run_id = con.execute("INSERT INTO runs (started, status, args) VALUES (?, 'running', ?)",
-                         (now(), " ".join(sys.argv[1:]))).lastrowid
+    run_id = con.execute("INSERT INTO runs (started, status, args, pid) VALUES (?, 'running', ?, ?)",
+                         (now(), " ".join(sys.argv[1:]), os.getpid())).lastrowid
     con.commit()
     run_log = RunLogHandler(con, run_id)
     run_log.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%H:%M:%S"))

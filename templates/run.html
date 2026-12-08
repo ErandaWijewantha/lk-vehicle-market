@@ -1,41 +1,61 @@
 {% extends "base.html" %}
 {% block content %}
-{% if running %}<meta http-equiv="refresh" content="5">{% endif %}
 <style>
   .run { background:var(--card); border:1px solid var(--line); border-radius:8px; margin:8px 0; }
   .run summary { padding:10px 12px; cursor:pointer; display:flex; gap:16px; flex-wrap:wrap; align-items:center; }
   .run pre { margin:0 12px 12px; max-height:50vh; overflow:auto; font-family:ui-monospace,Consolas,monospace; font-size:12px; }
   .badge { padding:2px 8px; border-radius:10px; font-size:12px; font-weight:600; }
   .s-finished { background:#dcfce7; color:#166534; } .s-running { background:#dbeafe; color:#1e40af; }
-  .s-blocked, .s-failed { background:#fee2e2; color:#991b1b; } .s-stopped { background:#f3f4f6; color:#374151; }
+  .s-blocked, .s-failed { background:#fee2e2; color:#991b1b; } .s-stopped, .s-interrupted { background:#f3f4f6; color:#374151; }
+  .bar { flex:1; min-width:160px; height:8px; background:var(--line); border-radius:4px; overflow:hidden; }
+  .bar div { height:100%; background:var(--accent); width:0; transition:width .5s; }
+  .choices { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:800px) { .choices { grid-template-columns:1fr; } }
+  .choice p { margin:6px 0 10px; color:var(--muted); }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--accent); display:inline-block; animation:pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity:.3; } }
 </style>
 <h3>Run scraper</h3>
-<p><b>Start scrape</b>: one run collects new ads in all categories, opens up to 600 queued ad pages for details, and on the first
-   finished run of the day also reads 230 listing pages of the weekly sweep (backfill on its first pass, re-checks every listed ad after). A full run takes about 45–90 minutes.
-   Same as <code>.\run.ps1</code>.</p>
-<p><b>Details only</b>: catch-up that opens every queued ad page (specs, images, description, seller claims) and
-   nothing else, about 1 hour per 600 ads. Stop it any time; the rest stays queued.
-   Same as <code>.\run.ps1 -DetailsOnly</code>.</p>
-<form method="post" class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-  {% if running %}
-    <b>Running</b><span class="muted">page refreshes every 5 s</span>
+
+{% if running %}
+<div class="panel" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+  <span class="dot"></span><b>Running</b>
+  <span class="muted" id="elapsed"></span>
+  <div class="bar" id="bar" hidden><div></div></div>
+  <span class="muted" id="progress"></span>
+  <form method="post" onsubmit="return confirm('Stop the scrape? Everything collected so far is kept.')" style="margin-left:auto">
     <button class="btn" name="action" value="stop" style="background:#b42318;border-color:#b42318;color:#fff">Stop</button>
-  {% else %}
+  </form>
+</div>
+<p class="muted">You can close this page or restart the app: the scrape keeps going, and this page picks it up again.</p>
+{% else %}
+<form method="post" class="choices" onsubmit="setTimeout(() => this.querySelectorAll('button').forEach(b => b.disabled = true))">
+  <div class="panel choice">
+    <b>Regular scrape</b>
+    <p>New ads in every category, up to 600 ad pages for details, and on the first run of the day 230 pages of
+       the weekly re-scan. About 45–90 minutes. Same as <code>.\run.ps1</code>.</p>
     <button class="btn btn-primary" name="action" value="start">Start scrape</button>
-    <button class="btn" name="action" value="details">Details only</button>
-    <span class="muted">{{ "{:,}".format(queued) }} ads waiting for details (about {{ (queued * 6 / 3600) | round(1) }} hours)</span>
-  {% endif %}
+  </div>
+  <div class="panel choice">
+    <b>Details catch-up</b>
+    <p>Opens every queued ad page (specs, photos, description, seller claims) and nothing else.
+       <b>{{ "{:,}".format(queued) }}</b> ads waiting, about {{ (queued * 6 / 3600) | round(1) }} hours.
+       Same as <code>.\run.ps1 -DetailsOnly</code>.</p>
+    <button class="btn" name="action" value="details" {{ 'disabled' if not queued }}>Start catch-up</button>
+  </div>
 </form>
+{% endif %}
 
 <h3>Runs</h3>
-{% if starting %}<p class="muted">Starting…</p>{% endif %}
+{% if starting %}<p class="muted"><span class="dot"></span> Starting…</p>{% endif %}
 {% for r in runs %}
-<details class="run" {% if loop.first %}open{% endif %}>
+<details class="run" {% if loop.first %}open{% endif %} {% if r.status == 'running' %}id="live"{% endif %}>
   <summary>
     <b>#{{ r.run_id }}</b>
     <span>{{ r.started }}</span>
     <span class="badge s-{{ r.status }}">{{ r.status }}</span>
-    <span class="muted">{{ r|duration }}</span>
+    <span class="muted dur">{{ r|duration }}</span>
+    <span class="muted">{{ 'details only' if r.args and '--fresh' not in r.args else '' }}</span>
     {% if r.ads_added is not none %}
     <span>{{ "{:,}".format(r.ads_added or 0) }} new ads</span>
     <span>{{ "{:,}".format(r.details_done or 0) }} detailed</span>
@@ -46,7 +66,35 @@
   <pre>{{ r.log or "No log lines yet." }}</pre>
 </details>
 {% else %}
-<p class="muted">No runs recorded yet.</p>
+<p class="muted">No runs yet. Start one above.</p>
 {% endfor %}
-<script>document.querySelectorAll(".run[open] pre").forEach(el => el.scrollTop = el.scrollHeight);</script>
+
+<script>
+document.querySelectorAll(".run[open] pre").forEach(el => el.scrollTop = el.scrollHeight);
+{% if running %}
+// live updates without reloading the page (keeps your scroll position and open logs)
+async function poll() {
+  let s;
+  try { s = await (await fetch("/run/status")).json(); } catch (e) { return setTimeout(poll, 5000); }
+  if (!s.running) return location.reload();               // finished or stopped: show the final summary
+  const live = document.getElementById("live");
+  if (!live && s.run_id) return location.reload();       // the run has just registered itself
+  if (live) {
+    const pre = live.querySelector("pre"), atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+    pre.textContent = s.log || "No log lines yet.";
+    if (atBottom) pre.scrollTop = pre.scrollHeight;       // follow the log unless you scrolled up
+    live.querySelector(".dur").textContent = s.duration;
+  }
+  document.getElementById("elapsed").textContent = s.duration ? "for " + s.duration : "";
+  if (s.progress) {
+    const [done, total] = s.progress, bar = document.getElementById("bar");
+    bar.hidden = false; bar.firstElementChild.style.width = (100 * done / total) + "%";
+    document.getElementById("progress").textContent =
+      `${done.toLocaleString()} of ${total.toLocaleString()} ad pages · about ${((total - done) * 6 / 60).toFixed(0)} min left`;
+  }
+  setTimeout(poll, 3000);
+}
+poll();
+{% endif %}
+</script>
 {% endblock %}

@@ -2,13 +2,13 @@
 {% block content %}
 {% set more = f.condition or f.fuel or f.claim or f.listed or f.date or f.year_min or f.year_max %}
 <form class="filters" method="get">
-  <label class="wide">Search<input name="q" placeholder="Title or model, e.g. Aqua" value="{{ f.q or '' }}"></label>
+  <label class="wide">Search<input name="q" placeholder="Make, model or town, e.g. aqua kandy" value="{{ f.q or '' }}"></label>
   {% for col, label in [('category', 'Category'), ('make', 'Make')] %}
   <label>{{ label }}<select name="{{ col }}"><option value="">All</option>
     {% for o in options[col] %}<option {{ 'selected' if f[col] == o }}>{{ o }}</option>{% endfor %}</select></label>
   {% endfor %}
-  <label>Min price (Rs.)<input type="number" name="price_min" value="{{ f.price_min or '' }}"></label>
-  <label>Max price (Rs.)<input type="number" name="price_max" value="{{ f.price_max or '' }}"></label>
+  <label>Min price (Rs.)<input name="price_min" inputmode="numeric" placeholder="e.g. 30 lakh" value="{{ f.price_min or '' }}"></label>
+  <label>Max price (Rs.)<input name="price_max" inputmode="numeric" placeholder="e.g. 5m" value="{{ f.price_max or '' }}"></label>
   <label>Sort<select name="sort">{% for k in sorts %}<option value="{{ k }}" {{ 'selected' if f.sort == k }}>{{ k.replace('_', ' ').replace('asc', '(low to high)').replace('desc', '(high to low)') }}</option>{% endfor %}</select></label>
   <div class="actions"><button>Filter</button><a href="/">Reset</a></div>
   <details class="more" {{ 'open' if more }}>
@@ -31,11 +31,15 @@
   </details>
 </form>
 
+{% if active %}<div class="chips active-filters">
+  {% for label, value, url in active %}<a class="chip" href="{{ url }}" title="Remove this filter">{{ label }}: {{ value }} ✕</a>{% endfor %}
+  {% if active | length > 1 %}<a href="/" class="muted">Clear all</a>{% endif %}
+</div>{% endif %}
 <div class="summary"><span><b>{{ "{:,}".format(total) }}</b> ads</span>
   {% if pages > 1 %}<span class="muted">page {{ page }} of {{ "{:,}".format(pages) }}</span>{% endif %}</div>
 <div class="grid">
 {% for a in ads %}
-  <div class="card">
+  <div class="card" data-href="/ad/{{ a.ad_id }}">
     <a class="img" href="/ad/{{ a.ad_id }}"><img src="{{ a.thumbnail or '' }}" alt="" loading="lazy">
       {% if a.delisted %}<span class="chip bad">No longer listed</span>{% endif %}</a>
     <div class="body">
@@ -47,7 +51,11 @@
       <div class="muted foot">First seen {{ a.first_seen }} · <a href="{{ a.url }}" target="_blank" rel="noopener">{{ a.source }} ↗</a></div>
     </div>
   </div>
-{% else %}<p>No ads match. <a href="/">Reset the filters</a>.</p>
+{% else %}<div class="panel" style="grid-column:1/-1;text-align:center">
+  <b>No ads match these filters.</b><br>
+  <span class="muted">Try removing a filter above{% if f.q %}, or search for fewer words{% endif %}.</span>
+  {% if active %}<p><a href="/">Clear all filters</a></p>{% endif %}
+</div>
 {% endfor %}
 </div>
 
@@ -57,4 +65,15 @@
   <span>Page {{ page }} of {{ "{:,}".format(pages) }}</span>
   {% if page < pages %}{% set _ = args.update(page=page+1) %}<a class="btn" href="?{{ args | urlencode }}">Next →</a>{% endif %}
 </div>{% endif %}
+<script>
+// apply a dropdown filter as soon as it changes; typed fields apply on Enter or Filter
+const form = document.querySelector("form.filters");
+form.querySelectorAll("select").forEach(s => s.addEventListener("change", () => form.submit()));
+// drop empty fields so the address stays short and readable
+form.addEventListener("formdata", e => { for (const [k, v] of [...e.formData]) if (!v) e.formData.delete(k); });
+// the whole card opens the ad (links inside it still work as links)
+document.querySelectorAll(".card[data-href]").forEach(c => c.addEventListener("click", e => {
+  if (!e.target.closest("a")) location.href = c.dataset.href;
+}));
+</script>
 {% endblock %}

@@ -85,7 +85,8 @@ CREATE TABLE IF NOT EXISTS runs (
     details_done INTEGER,
     ads_gone     INTEGER,
     requests     INTEGER,
-    log          TEXT NOT NULL DEFAULT ''
+    log          TEXT NOT NULL DEFAULT '',
+    pid          INTEGER          -- scraper process id, to tell a live run from one that was killed
 );
 CREATE INDEX IF NOT EXISTS ix_ads_cat ON ads(category);
 CREATE INDEX IF NOT EXISTS ix_snap_date ON snapshots(scrape_date);
@@ -99,7 +100,7 @@ CLAIM_COLUMNS.update({c: "TEXT" for c in ("seller_type", "colour", "variant", "m
 
 def connect():
     DB_PATH.parent.mkdir(exist_ok=True)
-    con = sqlite3.connect(DB_PATH)
+    con = sqlite3.connect(DB_PATH, timeout=30)  # wait for the scraper's writes instead of failing
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
     cols = {r["name"] for r in con.execute("PRAGMA table_info(ads)")}
@@ -115,6 +116,9 @@ def connect():
         if col not in cols:
             con.execute(f"ALTER TABLE ads ADD COLUMN {col} {kind}")
     con.commit()
+    if "pid" not in {r["name"] for r in con.execute("PRAGMA table_info(runs)")}:
+        con.execute("ALTER TABLE runs ADD COLUMN pid INTEGER")
+        con.commit()
     bcols = {r["name"] for r in con.execute("PRAGMA table_info(backfill_state)")}
     if "cycle" not in bcols:
         con.execute("ALTER TABLE backfill_state ADD COLUMN cycle INTEGER NOT NULL DEFAULT 0")
