@@ -1,9 +1,12 @@
 name: Scrape
 
+# Schedule OFF: riyasewana (Cloudflare) blocks GitHub-hosted runners (HTTP 403 on the first request,
+# 2026-12-08). Scraping runs locally with run.ps1 for now. To bring this back, register a self-hosted
+# runner on a home PC, set runs-on: self-hosted, and uncomment the schedule.
 on:
-  schedule:
-    - cron: "30 0,6,12 * * *"  # 06:00, 12:00, 18:00 Sri Lanka time: new ads + details
-    - cron: "30 18 * * *"      # 00:00 Sri Lanka time: same, plus the daily backfill
+  # schedule:
+  #   - cron: "30 0,6,12 * * *"  # 06:00, 12:00, 18:00 Sri Lanka time: new ads + details
+  #   - cron: "30 18 * * *"      # 00:00 Sri Lanka time: same, plus the daily backfill
   workflow_dispatch:
     inputs:
       backfill_pages:
