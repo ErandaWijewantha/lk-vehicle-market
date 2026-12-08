@@ -1,37 +1,66 @@
-# LK Vehicle Market (proof of concept)
+# LK Vehicle Market
 
-Tracks the Sri Lankan used-vehicle market by scraping public ads from
-[riyasewana.com](https://riyasewana.com) once a day and browsing them in a small web UI.
-
-**What gets stored** (SQLite, `data/vehicles.db`):
-- `ads`: one row per ad, holding source (site name), source link (`url`, the original ad), category, title, price, make, model, manufacture year, register year*, mileage,
-  gear, fuel, engine cc, condition, location, options, description (phone numbers removed), and first/last seen dates
-- `snapshots`: price per ad **per scrape day**, which gives each ad a daily price history
-- `images`: full-size image URLs per ad (the images themselves aren't downloaded)
-
-*Register year isn't a structured field on the site, so it's pulled from the description text when the seller mentions it.
+Tracks the Sri Lankan used-vehicle market by scraping public ads from [riyasewana.com](https://riyasewana.com)
+every 6 hours, slowly backfilling older ads, and browsing it all in a small web UI.
 
 Categories: cars, suvs, vans, motorcycles, three-wheels, pickups, lorries, heavy-duties.
 
-## Setup
+## How it works
+
+Every 6 hours (00:00, 06:00, 12:00, 18:00 Sri Lanka time) GitHub Actions runs [scraper.py](scraper.py):
+
+| Job | What | Budget per run |
+|---|---|---|
+| **fresh** | reads each category from page 1, stops at the first page with no new ads | ≤ 25 pages per category, usually 1–5 |
+| **details** | opens queued ads, newest first, for specs, images, description | 600 ads |
+| **backfill** (00:00 run only) | reads older listing pages, continuing from where it stopped last night | 40 pages |
+
+- **Backfill position.** It's saved per category and shifted by the number of new ads added on top since
+  the last backfill (with a 2-page overlap), so new ads pushing the list down don't make it re-read the same ads.
+  It does one category at a time until that category reaches its last page.
+- **Polite pacing.** One request at a time, random 3–8 s gaps, occasional 20–60 s pauses. On HTTP 403/429,
+  or 5 errors in a row, the run stops, saves its progress, and the Actions run shows as failed (exit code 2).
+
+## What gets stored
+
+SQLite, `data/vehicles.db`:
+- `ads`: one row per ad, holding source, source link (`url`), category, title, price, make, model, manufacture year,
+  register year*, mileage, gear, fuel, engine cc, condition, location, options, description (phone numbers removed),
+  first/last seen dates, and `detail_status` (`pending` = details queued, `done`, or `gone` = ad removed)
+- `snapshots`: price per ad **per scrape day**, which gives each ad a daily price history
+- `images`: full-size image URLs per ad (the images themselves aren't downloaded)
+- `backfill_state`: backfill position per category
+- `site_totals`: the site's own ad count per category per day, used for the coverage check
+
+*Register year isn't a structured field on the site, so it's pulled from the description text when the seller mentions it.
+
+**Where the database lives.** It's attached to the GitHub release [`data`](../../releases/tag/data) and replaced after
+every run. It isn't committed to git, so the repo doesn't grow with every run.
+
+## Use it locally
 ```powershell
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
+.\get_db.ps1                       # download the latest database from the release
+.venv\Scripts\python app.py        # UI at http://127.0.0.1:5000
 ```
 
-## Run
+**Manual scrape for testing** (this changes only your local copy):
 ```powershell
-.venv\Scripts\python scraper.py --pages 3          # first 3 listing pages per category (~130 ads each)
-.venv\Scripts\python app.py                        # UI at http://127.0.0.1:5000
+.venv\Scripts\python scraper.py --fresh --details 50 --categories cars
 ```
-Only new ads get a detail-page fetch, so repeat runs are cheap. Requests are spaced 1.5 s apart.
 
-## Daily schedule (GitHub Actions)
-`.github/workflows/daily-scrape.yml` runs the scraper at 00:00 Sri Lanka time (18:30 UTC) and commits the
-updated `data/vehicles.db` back to the repo. It can also be started by hand from the repo's Actions tab.
-Pull the repo and run `app.py` to browse the latest data.
+**Manual run on GitHub.** On the Actions tab, open *Scrape* and click *Run workflow*. You can set the backfill pages for that run.
 
 ## UI
-- **Ads**: filter by scrape day, category, make, condition, fuel, year range, price range, and text search
-- **Ad page**: specs, image gallery, daily price history, and a link to the original ad
-- **Daily stats**: ads seen, new ads, and average price per day per category, plus the top makes
+- **Ads**: filter by scrape day, category, make, condition, fuel, year range, price range, and text search;
+  each card links to the source ad
+- **Ad page**: specs, image gallery, daily price history, and the source and source link
+- **Daily stats**: coverage against the source per category, ads seen, new ads, and average price per day per
+  category, plus the top makes
+
+## Tuning
+Set these in [`.github/workflows/scrape.yml`](.github/workflows/scrape.yml):
+- `DETAILS_PER_RUN`: detail pages opened per run
+- `BACKFILL_PAGES_NIGHTLY`: backfill listing pages per night
+- the `cron` lines: run times

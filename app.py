@@ -1,10 +1,26 @@
 """Small web UI over the scraped data.  Run:  python app.py  ->  http://127.0.0.1:5000"""
-from flask import Flask, abort, render_template, request
+from flask import Flask, abort, g, render_template, request
 
-from db import connect
+import db
+
 
 app = Flask(__name__)
 PAGE_SIZE = 48
+
+
+def connect():
+    if "con" not in g:
+        g.con = db.connect()
+    return g.con
+
+
+@app.teardown_appcontext
+def close_db(_exc):
+    con = g.pop("con", None)
+    if con is not None:
+        con.close()
+
+
 SORTS = {"newest": "first_seen DESC, ad_id DESC", "price_asc": "price ASC",
          "price_desc": "price DESC", "year_desc": "manufacture_year DESC"}
 
@@ -61,7 +77,18 @@ def stats():
                            GROUP BY 1, 2 ORDER BY 1 DESC, 2""").fetchall()
     makes = con.execute("""SELECT make, COUNT(*) n, CAST(AVG(price) AS INT) avg_price
                            FROM ads WHERE make IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 20""").fetchall()
-    return render_template("stats.html", daily=daily, makes=makes)
+    coverage = con.execute("""
+        SELECT a.category,
+               (SELECT total FROM site_totals t WHERE t.category = a.category
+                ORDER BY scrape_date DESC LIMIT 1) AS site_total,
+               SUM(a.detail_status != 'gone') AS active,
+               SUM(a.detail_status = 'done') AS detailed,
+               SUM(a.detail_status = 'pending') AS queued,
+               SUM(a.detail_status = 'gone') AS gone,
+               b.next_page, b.done AS backfill_done
+        FROM ads a LEFT JOIN backfill_state b USING(category)
+        GROUP BY a.category ORDER BY a.category""").fetchall()
+    return render_template("stats.html", daily=daily, makes=makes, coverage=coverage)
 
 
 @app.template_filter("rs")

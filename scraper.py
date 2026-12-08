@@ -1,15 +1,23 @@
-"""Daily scraper for riyasewana.com vehicle ads.
+"""Scraper for riyasewana.com vehicle ads. Three jobs, each with its own request budget:
 
-For each category it reads the first N listing pages, records today's price for
-every ad seen (one snapshot per ad per day), and fetches the detail page only
-for ads not seen before (specs, images, description).
+  --fresh          new ads: read each category from page 1 and stop at the first page
+                   with no new (non-promoted) ads. Run every 6 hours.
+  --backfill N     older ads: read N listing pages in total, continuing where the last
+                   backfill stopped (position is corrected for ads added on top since).
+  --details N      open up to N queued ads (newest first) for specs, images, description.
 
-Usage:  python scraper.py [--pages 3] [--categories cars suvs]
+Every ad seen on a listing page gets today's price recorded (one snapshot per ad per day).
+Requests are one at a time with random 3-8 s gaps and occasional longer pauses. On 403/429
+or repeated errors the run stops, keeping everything saved so far, and exits with code 2.
+
+Usage:  python scraper.py --fresh --details 600 [--backfill 40]
 """
 import argparse
 import datetime as dt
 import logging
+import random
 import re
+import sys
 import time
 
 import requests
@@ -20,21 +28,53 @@ from db import connect
 BASE = "https://riyasewana.com"
 CATEGORIES = ["cars", "suvs", "vans", "motorcycles", "three-wheels",
               "pickups", "lorries", "heavy-duties"]
+PER_PAGE = 44
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                          "lk-vehicle-market personal research scraper"}
-DELAY = 1.5  # seconds between requests, be polite
+PHONE_RE = re.compile(r"(\+?94|0)[\s-]?\d{2}[\s-]?\d{3}[\s-]?\d{4}")
 
 log = logging.getLogger("scraper")
-session = requests.Session()
-session.headers.update(HEADERS)
 
 
-def get(url):
-    time.sleep(DELAY)
-    r = session.get(url, timeout=30)
-    r.raise_for_status()
-    return BeautifulSoup(r.text, "html.parser")
+class Blocked(Exception):
+    """The site is refusing us (403/429) or keeps failing: stop for this run."""
 
+
+class Fetcher:
+    def __init__(self, min_delay, max_delay):
+        self.session = requests.Session()
+        self.session.headers.update(HEADERS)
+        self.min_delay, self.max_delay = min_delay, max_delay
+        self.requests = 0
+        self.failures = 0
+
+    def get(self, url):
+        """Returns parsed HTML, or None if the page no longer exists (404)."""
+        time.sleep(random.uniform(self.min_delay, self.max_delay))
+        if random.random() < 1 / 40:  # an occasional longer break
+            time.sleep(random.uniform(20, 60) * self.max_delay / 8)
+        self.requests += 1
+        try:
+            r = self.session.get(url, timeout=30)
+        except requests.RequestException as e:
+            return self._fail(url, e)
+        if r.status_code in (403, 429):
+            raise Blocked(f"HTTP {r.status_code} on {url}")
+        if r.status_code in (404, 410):
+            return None
+        if r.status_code >= 400:
+            return self._fail(url, f"HTTP {r.status_code}")
+        self.failures = 0
+        return BeautifulSoup(r.text, "html.parser")
+
+    def _fail(self, url, err):
+        self.failures += 1
+        if self.failures >= 5:
+            raise Blocked(f"5 failures in a row, last: {err}")
+        raise RuntimeError(f"{url}: {err}")
+
+
+# ---------- parsing ----------
 
 def to_int(text):
     digits = re.sub(r"[^\d]", "", text or "")
@@ -45,40 +85,50 @@ def abs_url(u):
     return "https:" + u if u and u.startswith("//") else u
 
 
+def text_of(card, sel):
+    el = card.select_one(sel)
+    return el.get_text(" ", strip=True) if el else None
+
+
 def parse_listing(soup, category):
     for card in soup.select("li.v-card"):
         a = card.select_one(".v-card-title a")
-        if not a:
-            continue
-        url = a["href"]
-        m = re.search(r"-(\d+)$", url)
+        m = re.search(r"-(\d+)$", a["href"]) if a else None
         if not m:
             continue
         img = card.select_one(".v-card-img img")
+        meta = [p.strip() for p in (text_of(card, ".v-card-meta") or "").split("·")]
+        km = next((p for p in meta if p.endswith("km")), None)
         yield {
             "ad_id": "riya-" + m.group(1),
-            "url": abs_url(url),
+            "url": abs_url(a["href"]),
             "category": category,
             "title": a.get_text(strip=True),
-            "price": to_int(card.select_one(".v-card-price").get_text()) if card.select_one(".v-card-price") else None,
-            "manufacture_year": to_int(card.select_one(".v-card-year").get_text()) if card.select_one(".v-card-year") else None,
+            "price": to_int(text_of(card, ".v-card-price")),
+            "manufacture_year": to_int(text_of(card, ".v-card-year")),
+            "location": meta[0] if meta and meta[0] and not meta[0].endswith("km") else None,
+            "mileage_km": to_int(km),
             "thumbnail": abs_url(img["src"]) if img else None,
+            "promoted": "promoted" in (card.get("class") or []),
         }
 
 
-PHONE_RE = re.compile(r"(\+?94|0)[\s-]?\d{2}[\s-]?\d{3}[\s-]?\d{4}")
+def site_total(soup):
+    meta = soup.find("meta", attrs={"name": "description"})
+    m = re.search(r"([\d,]+)\s+ads", meta.get("content", "")) if meta else None
+    return to_int(m.group(1)) if m else None
 
 
 def parse_detail(soup):
     rows = {lbl.get_text(strip=True): lbl.find_next_sibling("span").get_text(strip=True)
             for lbl in soup.select(".detail-row .detail-label")
             if lbl.find_next_sibling("span")}
-    desc_el = None
+    desc = ""
     for card in soup.select(".more-card"):
         t = card.select_one(".more-card-title")
-        if t and "Details" in t.get_text():
-            desc_el = card.select_one(".more-card-body")
-    desc = desc_el.get_text("\n", strip=True) if desc_el else ""
+        body = card.select_one(".more-card-body")
+        if t and body and "Details" in t.get_text():
+            desc = body.get_text("\n", strip=True)
     desc = PHONE_RE.sub("[phone removed]", desc)  # don't store sellers' numbers
     reg = (re.search(r"\breg\w*\W{0,15}((?:19|20)\d{2})\b", desc, re.I)
            or re.search(r"\b((?:19|20)\d{2})\W{0,3}reg", desc, re.I))
@@ -101,63 +151,156 @@ def parse_detail(soup):
     }
 
 
-def save(con, ad, today):
+# ---------- storage ----------
+
+def save_listing_ad(con, ad, today):
+    """Insert or update an ad seen on a listing page; returns True if it was new."""
+    is_new = con.execute("SELECT 1 FROM ads WHERE ad_id=?", (ad["ad_id"],)).fetchone() is None
     con.execute(
-        """INSERT INTO ads (ad_id, source, category, url, title, price, manufacture_year,
-                           thumbnail, first_seen, last_seen)
-           VALUES (:ad_id, 'riyasewana', :category, :url, :title, :price, :manufacture_year,
-                   :thumbnail, :today, :today)
+        """INSERT INTO ads (ad_id, source, category, url, title, price, manufacture_year, location,
+                           mileage_km, thumbnail, first_seen, last_seen)
+           VALUES (:ad_id, 'riyasewana', :category, :url, :title, :price, :manufacture_year, :location,
+                   :mileage_km, :thumbnail, :today, :today)
            ON CONFLICT(ad_id) DO UPDATE SET price=excluded.price, last_seen=excluded.last_seen,
-                                            title=excluded.title""",
+                title=excluded.title, location=COALESCE(location, excluded.location),
+                mileage_km=COALESCE(mileage_km, excluded.mileage_km)""",
         {**ad, "today": today})
     con.execute("INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?)", (ad["ad_id"], today, ad["price"]))
+    return is_new
 
 
 def save_detail(con, ad_id, d):
     imgs = d.pop("images")
     sets = ", ".join(f"{k}=COALESCE(:{k}, {k})" for k in d)
-    con.execute(f"UPDATE ads SET {sets} WHERE ad_id=:ad_id", {**d, "ad_id": ad_id})
+    con.execute(f"UPDATE ads SET {sets}, detail_status='done' WHERE ad_id=:ad_id", {**d, "ad_id": ad_id})
     con.executemany("INSERT OR IGNORE INTO images VALUES (?, ?)", [(ad_id, u) for u in imgs])
 
 
-def run(pages, categories):
-    con = connect()
-    today = dt.date.today().isoformat()
-    seen = new = 0
+def state(con, cat):
+    con.execute("INSERT OR IGNORE INTO backfill_state (category) VALUES (?)", (cat,))
+    return con.execute("SELECT * FROM backfill_state WHERE category=?", (cat,)).fetchone()
+
+
+def page_url(cat, page):
+    return f"{BASE}/search/{cat}" + (f"?page={page}" if page > 1 else "")
+
+
+# ---------- jobs ----------
+
+def job_fresh(con, f, categories, max_pages, today):
     for cat in categories:
-        for page in range(1, pages + 1):
-            url = f"{BASE}/search/{cat}" + (f"?page={page}" if page > 1 else "")
+        new_regular = 0
+        for page in range(1, max_pages + 1):
             try:
-                ads = list(parse_listing(get(url), cat))
-            except Exception as e:
-                log.warning("listing failed %s: %s", url, e)
+                soup = f.get(page_url(cat, page))
+            except RuntimeError as e:
+                log.warning("fresh %s: %s", cat, e)
                 break
-            if not ads:
+            if soup is None:
                 break
-            for ad in ads:
-                is_new = con.execute("SELECT 1 FROM ads WHERE ad_id=? AND make IS NOT NULL",
-                                     (ad["ad_id"],)).fetchone() is None
-                save(con, ad, today)
-                seen += 1
-                if is_new:
-                    try:
-                        save_detail(con, ad["ad_id"], parse_detail(get(ad["url"])))
-                        new += 1
-                    except Exception as e:
-                        log.warning("detail failed %s: %s", ad["url"], e)
+            if page == 1:
+                con.execute("INSERT OR REPLACE INTO site_totals VALUES (?, ?, ?)", (today, cat, site_total(soup)))
+            ads = list(parse_listing(soup, cat))
+            new_here = sum(save_listing_ad(con, ad, today) and not ad["promoted"] for ad in ads)
+            new_regular += new_here
             con.commit()
-            log.info("%s page %d: %d ads", cat, page, len(ads))
-    log.info("done: %d ads seen, %d new detailed", seen, new)
+            if not ads or new_here == 0:  # reached ads we already know
+                break
+        state(con, cat)
+        con.execute("UPDATE backfill_state SET shift_ads = shift_ads + ? WHERE category=?", (new_regular, cat))
+        con.commit()
+        log.info("fresh %s: %d new ads, %d pages read", cat, new_regular, page)
 
 
-if __name__ == "__main__":
+def job_backfill(con, f, categories, budget, today):
+    """Works through one category at a time until it reaches the last page."""
+    for cat in categories:
+        st = state(con, cat)
+        if st["done"] or budget <= 0:
+            continue
+        # new ads pushed everything down since last time; step back 2 pages as overlap
+        page = max(1, st["next_page"] + st["shift_ads"] // PER_PAGE - 2)
+        con.execute("UPDATE backfill_state SET shift_ads=0 WHERE category=?", (cat,))
+        start, added = page, 0
+        while budget > 0:
+            budget -= 1
+            try:
+                soup = f.get(page_url(cat, page))
+            except RuntimeError as e:
+                log.warning("backfill %s p%d: %s", cat, page, e)
+                break
+            ads = list(parse_listing(soup, cat)) if soup else []
+            if not ads:  # past the last page
+                con.execute("UPDATE backfill_state SET done=1, updated=? WHERE category=?", (today, cat))
+                break
+            added += sum(save_listing_ad(con, ad, today) for ad in ads)
+            page += 1
+            con.execute("UPDATE backfill_state SET next_page=?, updated=? WHERE category=?", (page, today, cat))
+            con.commit()
+        con.commit()
+        log.info("backfill %s: pages %d-%d, %d ads added", cat, start, page - 1, added)
+
+
+def job_details(con, f, limit):
+    rows = con.execute("""SELECT ad_id, url FROM ads WHERE detail_status='pending'
+                          ORDER BY CAST(substr(ad_id, 6) AS INTEGER) DESC LIMIT ?""", (limit,)).fetchall()
+    done = gone = 0
+    for i, r in enumerate(rows, 1):
+        try:
+            soup = f.get(r["url"])
+        except RuntimeError as e:
+            log.warning("detail %s", e)
+            continue
+        if soup is None:
+            con.execute("UPDATE ads SET detail_status='gone' WHERE ad_id=?", (r["ad_id"],))
+            gone += 1
+        else:
+            save_detail(con, r["ad_id"], parse_detail(soup))
+            done += 1
+        if i % 10 == 0:
+            con.commit()
+    con.commit()
+    left = con.execute("SELECT COUNT(*) FROM ads WHERE detail_status='pending'").fetchone()[0]
+    log.info("details: %d done, %d gone, %d still queued", done, gone, left)
+
+
+def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--pages", type=int, default=3, help="listing pages per category")
+    p.add_argument("--fresh", action="store_true", help="collect new ads")
+    p.add_argument("--fresh-max-pages", type=int, default=25, help="page cap per category for --fresh")
+    p.add_argument("--backfill", type=int, default=0, metavar="PAGES", help="listing pages for backfill")
+    p.add_argument("--details", type=int, default=0, metavar="N", help="queued ads to open")
     p.add_argument("--categories", nargs="*", default=CATEGORIES)
+    p.add_argument("--min-delay", type=float, default=3)
+    p.add_argument("--max-delay", type=float, default=8)
     p.add_argument("--log", help="also append log lines to this file")
     a = p.parse_args()
+
     handlers = [logging.StreamHandler()]
     if a.log:
         handlers.append(logging.FileHandler(a.log, encoding="utf-8"))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
-    run(a.pages, a.categories)
+
+    con = connect()
+    f = Fetcher(a.min_delay, a.max_delay)
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30))).date().isoformat()  # Sri Lanka date
+    code = 0
+    try:
+        if a.fresh:
+            job_fresh(con, f, a.categories, a.fresh_max_pages, today)
+        if a.backfill:
+            job_backfill(con, f, a.categories, a.backfill, today)
+        if a.details:
+            job_details(con, f, a.details)
+    except Blocked as e:
+        log.error("stopping early, site refused or kept failing: %s", e)
+        code = 2
+    finally:
+        con.commit()
+        con.close()
+    log.info("%d requests made", f.requests)
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

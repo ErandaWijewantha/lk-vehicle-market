@@ -1,0 +1,66 @@
+name: Scrape
+
+on:
+  schedule:
+    - cron: "30 0,6,12 * * *"  # 06:00, 12:00, 18:00 Sri Lanka time: new ads + details
+    - cron: "30 18 * * *"      # 00:00 Sri Lanka time: same, plus the daily backfill
+  workflow_dispatch:
+    inputs:
+      backfill_pages:
+        description: "Backfill listing pages for this manual run (0 = none)"
+        default: "0"
+
+permissions:
+  contents: write  # to create/update the release that holds the database
+
+concurrency:
+  group: scrape  # never two runs at once; a new run waits for the previous one
+  cancel-in-progress: false
+
+env:
+  DATA_TAG: data            # release that holds the latest data/vehicles.db
+  DETAILS_PER_RUN: "600"
+  BACKFILL_PAGES_NIGHTLY: "40"
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Download latest database
+        id: download
+        run: |
+          mkdir -p data
+          if gh release view "$DATA_TAG" >/dev/null 2>&1; then
+            gh release download "$DATA_TAG" --pattern vehicles.db --dir data
+          else
+            echo "No database release yet: starting with an empty database"
+          fi
+
+      - name: Scrape
+        run: |
+          BACKFILL=0
+          if [ "${{ github.event.schedule }}" = "30 18 * * *" ]; then BACKFILL="$BACKFILL_PAGES_NIGHTLY"; fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then BACKFILL="${{ inputs.backfill_pages }}"; fi
+          python scraper.py --fresh --details "$DETAILS_PER_RUN" --backfill "$BACKFILL"
+
+      # runs even if scraping stopped early (blocked), so progress is never lost,
+      # but never if the download failed (that would overwrite good data with an empty file)
+      - name: Upload database
+        if: always() && steps.download.outcome == 'success'
+        run: |
+          test -f data/vehicles.db
+          if ! gh release view "$DATA_TAG" >/dev/null 2>&1; then
+            gh release create "$DATA_TAG" --title "Scraped data" \
+              --notes "Latest SQLite database (vehicles.db), replaced after every scrape run."
+          fi
+          gh release upload "$DATA_TAG" data/vehicles.db --clobber

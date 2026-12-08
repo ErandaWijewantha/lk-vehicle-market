@@ -1,5 +1,22 @@
 {% extends "base.html" %}
 {% block content %}
+<h3>Coverage against source</h3>
+<table>
+  <tr><th>Category</th><th class="num">Site says</th><th class="num">Active ads here</th><th class="num">Coverage</th>
+      <th class="num">With details</th><th class="num">Detail queue</th><th class="num">Removed</th><th>Backfill</th></tr>
+  {% for c in coverage %}
+  <tr><td>{{ c.category }}</td>
+      <td class="num">{{ "{:,}".format(c.site_total) if c.site_total else '–' }}</td>
+      <td class="num">{{ "{:,}".format(c.active) }}</td>
+      <td class="num">{{ "{:.1f}%".format(100 * c.active / c.site_total) if c.site_total else '–' }}</td>
+      <td class="num">{{ "{:,}".format(c.detailed) }}</td>
+      <td class="num">{{ "{:,}".format(c.queued) }}</td>
+      <td class="num">{{ "{:,}".format(c.gone) }}</td>
+      <td>{% if c.backfill_done %}complete{% elif c.next_page %}next page {{ c.next_page }}{% else %}not started{% endif %}</td></tr>
+  {% endfor %}
+</table>
+<p class="muted">"Site says" is the ad count riyasewana shows for the category. "Removed" means the ad page was gone when we tried to open it.</p>
+
 <div class="two">
   <div>
     <h3>Per day, per category</h3>

@@ -1,4 +1,11 @@
-"""SQLite storage. One row per ad, one price snapshot per ad per day, image URLs per ad."""
+"""SQLite storage.
+
+ads            one row per ad (detail_status: pending -> done, or gone if the ad was removed)
+snapshots      price per ad per scrape day
+images         image URLs per ad
+backfill_state per category: where the slow backfill continues next time
+site_totals    the site's own "Over N ads" count per category per day, for coverage checks
+"""
 import sqlite3
 from pathlib import Path
 
@@ -27,7 +34,8 @@ CREATE TABLE IF NOT EXISTS ads (
     thumbnail    TEXT,
     price        INTEGER,
     first_seen   TEXT NOT NULL,
-    last_seen    TEXT NOT NULL
+    last_seen    TEXT NOT NULL,
+    detail_status TEXT NOT NULL DEFAULT 'pending'
 );
 CREATE TABLE IF NOT EXISTS snapshots (
     ad_id       TEXT NOT NULL,
@@ -40,6 +48,19 @@ CREATE TABLE IF NOT EXISTS images (
     url   TEXT NOT NULL,
     PRIMARY KEY (ad_id, url)
 );
+CREATE TABLE IF NOT EXISTS backfill_state (
+    category  TEXT PRIMARY KEY,
+    next_page INTEGER NOT NULL DEFAULT 1,
+    shift_ads INTEGER NOT NULL DEFAULT 0,  -- new ads added on top since last backfill
+    done      INTEGER NOT NULL DEFAULT 0,
+    updated   TEXT
+);
+CREATE TABLE IF NOT EXISTS site_totals (
+    scrape_date TEXT NOT NULL,
+    category    TEXT NOT NULL,
+    total       INTEGER,
+    PRIMARY KEY (scrape_date, category)
+);
 CREATE INDEX IF NOT EXISTS ix_ads_cat ON ads(category);
 CREATE INDEX IF NOT EXISTS ix_snap_date ON snapshots(scrape_date);
 """
@@ -50,4 +71,10 @@ def connect():
     con = sqlite3.connect(DB_PATH)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(ads)")}
+    if "detail_status" not in cols:  # upgrade databases created by the first version
+        con.execute("ALTER TABLE ads ADD COLUMN detail_status TEXT NOT NULL DEFAULT 'pending'")
+        con.execute("UPDATE ads SET detail_status='done' WHERE make IS NOT NULL")
+        con.commit()
+    con.execute("CREATE INDEX IF NOT EXISTS ix_ads_status ON ads(detail_status)")
     return con
