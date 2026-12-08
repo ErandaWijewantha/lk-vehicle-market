@@ -11,11 +11,14 @@
                           ('Options','options'), ('Ad date','ad_date'), ('First seen','first_seen'), ('Last seen','last_seen')] %}
     <tr><th>{{ label }}</th><td>{{ ad[key] if ad[key] is not none else '–' }}</td></tr>
     {% endfor %}
+    <tr><th>Listing status</th><td>{% if ad.delisted %}No longer listed (since {{ ad.delisted }}){% else %}Listed{% endif %}</td></tr>
+    <tr><th>Days listed</th><td>{{ days }} (first seen to last seen)</td></tr>
+    <tr><th>Price changes</th><td>{{ changes }}{% if changes %} ({{ drops }} reduction{{ 's' if drops != 1 }}){% endif %}</td></tr>
     <tr><th>Source</th><td>{{ ad.source }}</td></tr>
     <tr><th>Source link</th><td><a href="{{ ad.url }}" target="_blank" rel="noopener" style="word-break:break-all">{{ ad.url }}</a></td></tr>
   </table>
   <div>
-    <h3 style="margin-top:0">Price history (one row per scrape day)</h3>
+    <h3 style="margin-top:0">Price history (each day the ad was seen)</h3>
     <table><tr><th>Date</th><th class="num">Price</th></tr>
       {% for h in history %}<tr><td>{{ h.scrape_date }}</td><td class="num">{{ h.price | rs }}</td></tr>{% endfor %}
     </table>

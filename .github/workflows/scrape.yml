@@ -6,11 +6,11 @@ name: Scrape
 on:
   # schedule:
   #   - cron: "30 0,6,12 * * *"  # 06:00, 12:00, 18:00 Sri Lanka time: new ads + details
-  #   - cron: "30 18 * * *"      # 00:00 Sri Lanka time: same, plus the daily backfill
+  #   - cron: "30 18 * * *"      # 00:00 Sri Lanka time: same, plus the daily sweep
   workflow_dispatch:
     inputs:
-      backfill_pages:
-        description: "Backfill listing pages for this manual run (0 = none)"
+      sweep_pages:
+        description: "Sweep listing pages for this manual run (0 = none)"
         default: "0"
 
 permissions:
@@ -23,7 +23,7 @@ concurrency:
 env:
   DATA_TAG: data            # release that holds the latest data/vehicles.db
   DETAILS_PER_RUN: "600"
-  BACKFILL_PAGES_NIGHTLY: "40"
+  SWEEP_PAGES_NIGHTLY: "230"
 
 jobs:
   scrape:
@@ -67,10 +67,10 @@ jobs:
 
       - name: Scrape
         run: |
-          BACKFILL=0
-          if [ "${{ github.event.schedule }}" = "30 18 * * *" ]; then BACKFILL="$BACKFILL_PAGES_NIGHTLY"; fi
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then BACKFILL="${{ inputs.backfill_pages }}"; fi
-          python scraper.py --fresh --details "$DETAILS_PER_RUN" --backfill "$BACKFILL"
+          SWEEP=0
+          if [ "${{ github.event.schedule }}" = "30 18 * * *" ]; then SWEEP="$SWEEP_PAGES_NIGHTLY"; fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then SWEEP="${{ inputs.sweep_pages }}"; fi
+          python scraper.py --fresh --details "$DETAILS_PER_RUN" --sweep "$SWEEP"
 
       # runs even if scraping stopped early (blocked), so progress is never lost,
       # but never if the download failed (that would overwrite good data with an empty file)

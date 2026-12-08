@@ -3,7 +3,7 @@
 <h3>Coverage against source</h3>
 <table>
   <tr><th>Category</th><th class="num">Site says</th><th class="num">Active ads here</th><th class="num">Coverage</th>
-      <th class="num">With details</th><th class="num">Detail queue</th><th class="num">Removed</th><th>Backfill</th></tr>
+      <th class="num">With details</th><th class="num">Detail queue</th><th class="num">No longer listed</th><th>Sweep</th></tr>
   {% for c in coverage %}
   <tr><td>{{ c.category }}</td>
       <td class="num">{{ "{:,}".format(c.site_total) if c.site_total else '–' }}</td>
@@ -12,12 +12,13 @@
       <td class="num">{{ "{:,}".format(c.detailed) }}</td>
       <td class="num">{{ "{:,}".format(c.queued) }}</td>
       <td class="num">{{ "{:,}".format(c.gone) }}</td>
-      <td>{% if c.backfill_done %}complete{% elif c.next_page %}next page {{ c.next_page }}{% else %}not started{% endif %}</td></tr>
+      <td>{% if c.next_page %}pass {{ (c.cycle or 0) + 1 }}{{ " (backfill)" if not c.backfill_done }}, next page {{ c.next_page }}{% else %}not started{% endif %}</td></tr>
   {% endfor %}
 </table>
 {% if paused %}<p class="muted">Paused (not scraped or shown, kept in the database):
   {% for p in paused %}{{ p.category }} ({{ "{:,}".format(p.n) }} ads){{ ", " if not loop.last }}{% endfor %}.</p>{% endif %}
-<p class="muted">"Site says" is the ad count riyasewana shows for the category. "Removed" means the ad page was gone when we tried to open it.</p>
+<p class="muted">"Site says" is the ad count riyasewana shows for the category. "No longer listed": the ad page was gone, or the ad wasn't seen during a full sweep (sold or removed).
+   The sweep reads every listing page in turn: its first pass collects older ads (backfill), later passes re-check every listed ad.</p>
 
 <div class="two">
   <div>

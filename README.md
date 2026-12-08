@@ -1,7 +1,7 @@
 # LK Vehicle Market
 
 Tracks the Sri Lankan used-vehicle market by scraping public ads from [riyasewana.com](https://riyasewana.com)
-whenever you run it, slowly backfilling older ads, and browsing it all in a small web UI.
+whenever you run it, re-checking every listed ad about once a week, and browsing it all in a small web UI.
 
 Categories: cars, suvs, vans, motorcycles, pickups. Paused for now: three-wheels, lorries, heavy-duties.
 Their ads collected so far stay in the database but aren't scraped or shown; to resume one, move it from
@@ -19,31 +19,39 @@ Each `.\run.ps1` runs [scraper.py](scraper.py) with:
 |---|---|---|
 | **fresh** | reads each category from page 1, stops at the first page with no new ads | ≤ 25 pages per category, usually 1–5 |
 | **details** | opens queued ads, newest first, for specs, images, description | 600 ads |
-| **backfill** (first successful run of each day) | reads older listing pages, continuing from where it stopped last time | 40 pages |
+| **sweep** (first successful run of each day) | reads all listing pages in turn, continuing from where it stopped last time (see below) | 230 pages |
 
 Running at random times is fine: *fresh* always catches up to the last ad it knows, however long the gap.
-Price snapshots are per day, so an ad's history has a point for each day you ran it. Before each run the
-database is copied to `data\vehicles.backup.db`.
+Before each run the database is copied to `data\vehicles.backup.db`.
 
-- **Backfill position.** It's saved per category and shifted by the number of new ads added on top since
-  the last backfill (with a 2-page overlap), so new ads pushing the list down don't make it re-read the same ads.
-  It does one category at a time until that category reaches its last page.
+- **Sweep.** Reads every listing page of every category, over and over: the 5 categories have about 1,600
+  pages, so at 230 pages a day each ad is seen again about once a week.
+  - The **first pass** of a category is the backfill: it collects the older ads.
+  - **Later passes** re-observe every listed ad: each gets a price snapshot, so the price history,
+    price changes and days listed fill in for all ads, not just new ones.
+  - An ad not seen during a **whole pass** (one that started at page 1) is marked *no longer listed*
+    (sold or removed). If it shows up again later, the mark is cleared. An ad page that's gone (HTTP 410)
+    is marked straight away.
+  - The category with the fewest finished passes goes first, so every category gets its pass in turn.
+    The position is saved per category and shifted by the number of new ads added on top since
+    (with a 2-page overlap), so new ads pushing the list down don't make it re-read the same ads.
 - **Polite pacing.** One request at a time, random 3–8 s gaps, occasional 20–60 s pauses. On HTTP 403/429,
   or 5 errors in a row, the run stops, saves its progress, and exits with code 2.
 - **Unexpected pages.** A listing page without the ad list, or an ad page without details, also stops the run.
   That catches site layout changes and "verify you're human" pages served with HTTP 200, instead of saving
   empty data. Past the last page the site serves page 1 again; the scraper recognises this from the page
-  number the site reports and marks that category's backfill complete.
+  number the site reports and finishes that category's pass.
 
 ## What gets stored
 
 SQLite, `data/vehicles.db`:
 - `ads`: one row per ad, holding source, source link (`url`), category, title, price, make, model, manufacture year,
   register year*, mileage, gear, fuel, engine cc, condition, location, options, description (phone numbers removed),
-  first/last seen dates, and `detail_status` (`pending` = details queued, `done`, or `gone` = ad removed)
-- `snapshots`: price per ad **per scrape day**, which gives each ad a daily price history
+  first/last seen dates, `detail_status` (`pending` = details queued, `done`, or `gone` = ad page removed),
+  and `delisted` (date it was found no longer listed; empty = still listed)
+- `snapshots`: price per ad per day it was seen (new ads, and every sweep pass), which gives each ad its price history
 - `images`: full-size image URLs per ad (the images themselves aren't downloaded)
-- `backfill_state`: backfill position per category
+- `backfill_state`: sweep position per category: next page, finished passes, the date the current pass started
 - `site_totals`: the site's own ad count per category per day, used for the coverage check
 - `runs`: one row per scraper run, holding start/finish time, result (finished, blocked, stopped, failed),
   new ads, ads detailed, ads removed, requests, and the run's full log
@@ -63,18 +71,20 @@ python -m venv .venv
 **Quick test run:** `.venv\Scripts\python scraper.py --fresh --details 50 --categories cars`
 
 ## UI
-- **Ads**: filter by scrape day, category, make, condition, fuel, year range, price range, and text search;
+- **Ads**: filter by scrape day, category, make, condition, fuel, still listed or not, year range, price range, and text search;
   each card links to the source ad
-- **Ad page**: specs, image gallery, daily price history, and the source and source link
-- **Daily stats**: coverage against the source per category, ads seen, new ads, and average price per day per
-  category, plus the top makes
+- **Ad page**: specs, listing status, days listed, number of price changes and reductions, price history,
+  image gallery, and the source and source link
+- **Daily stats**: coverage against the source per category (still listed, no longer listed, sweep pass and
+  position), ads seen, new ads, and average price per day per category, plus the top makes
 - **Run scraper**: *Start scrape* runs the same thing as `run.ps1` in the background, *Stop* ends it
   (progress so far is kept). Below is the history of every run (also runs started from a terminal): when,
   how long, result, what it added, and its log, which updates live while a run is going. Keep the app running
   until the scrape finishes. Don't also start `run.ps1` in a terminal at the same time.
 
 ## Tuning
-In [run.ps1](run.ps1): `--details 600` (detail pages per run) and `$backfill = 40` (backfill pages per day).
+In [run.ps1](run.ps1): `--details 600` (detail pages per run) and `$sweep = 230` (sweep pages per day; lower
+it to go easier on the site, at the cost of a longer re-check cycle).
 
 ## GitHub Actions (off)
 [scrape.yml](.github/workflows/scrape.yml) is kept for later: it downloads the database from the `data` release,

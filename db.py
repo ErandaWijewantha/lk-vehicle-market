@@ -3,7 +3,7 @@
 ads            one row per ad (detail_status: pending -> done, or gone if the ad was removed)
 snapshots      price per ad per scrape day
 images         image URLs per ad
-backfill_state per category: where the slow backfill continues next time
+backfill_state per category: where the rolling sweep of all listing pages continues next time
 site_totals    the site's own "Over N ads" count per category per day, for coverage checks
 runs           one row per scraper run: times, result, what it added, and its log
 """
@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS ads (
     price        INTEGER,
     first_seen   TEXT NOT NULL,
     last_seen    TEXT NOT NULL,
-    detail_status TEXT NOT NULL DEFAULT 'pending'
+    detail_status TEXT NOT NULL DEFAULT 'pending',
+    delisted     TEXT              -- date we found it no longer listed (NULL = still listed)
 );
 CREATE TABLE IF NOT EXISTS snapshots (
     ad_id       TEXT NOT NULL,
@@ -59,7 +60,9 @@ CREATE TABLE IF NOT EXISTS backfill_state (
     category  TEXT PRIMARY KEY,
     next_page INTEGER NOT NULL DEFAULT 1,
     shift_ads INTEGER NOT NULL DEFAULT 0,  -- new ads added on top since last backfill
-    done      INTEGER NOT NULL DEFAULT 0,
+    done      INTEGER NOT NULL DEFAULT 0,  -- 1 once the first full pass (the backfill) has finished
+    cycle     INTEGER NOT NULL DEFAULT 0,  -- full passes finished
+    cycle_started TEXT,                    -- date the current pass started at page 1
     updated   TEXT
 );
 CREATE TABLE IF NOT EXISTS site_totals (
@@ -94,6 +97,15 @@ def connect():
     if "detail_status" not in cols:  # upgrade databases created by the first version
         con.execute("ALTER TABLE ads ADD COLUMN detail_status TEXT NOT NULL DEFAULT 'pending'")
         con.execute("UPDATE ads SET detail_status='done' WHERE make IS NOT NULL")
+        con.commit()
+    if "delisted" not in cols:
+        con.execute("ALTER TABLE ads ADD COLUMN delisted TEXT")
+        con.execute("UPDATE ads SET delisted=last_seen WHERE detail_status='gone'")
+        con.commit()
+    bcols = {r["name"] for r in con.execute("PRAGMA table_info(backfill_state)")}
+    if "cycle" not in bcols:
+        con.execute("ALTER TABLE backfill_state ADD COLUMN cycle INTEGER NOT NULL DEFAULT 0")
+        con.execute("ALTER TABLE backfill_state ADD COLUMN cycle_started TEXT")
         con.commit()
     con.execute("CREATE INDEX IF NOT EXISTS ix_ads_status ON ads(detail_status)")
     return con

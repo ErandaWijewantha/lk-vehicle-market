@@ -8,6 +8,9 @@
   <select name="{{ col }}"><option value="">All {{ col }}</option>
     {% for o in options[col] %}<option {{ 'selected' if f[col] == o }}>{{ o }}</option>{% endfor %}</select>
   {% endfor %}
+  <select name="listed"><option value="">Listed or not</option>
+    <option value="yes" {{ 'selected' if f.listed == 'yes' }}>Still listed</option>
+    <option value="no" {{ 'selected' if f.listed == 'no' }}>No longer listed</option></select>
   <input type="number" name="year_min" placeholder="Year from" value="{{ f.year_min or '' }}">
   <input type="number" name="year_max" placeholder="Year to" value="{{ f.year_max or '' }}">
   <input type="number" name="price_min" placeholder="Min Rs." value="{{ f.price_min or '' }}">
@@ -23,7 +26,7 @@
     <a href="/ad/{{ a.ad_id }}"><img src="{{ a.thumbnail or '' }}" alt="" loading="lazy"></a>
     <div class="body">
       <div><a href="/ad/{{ a.ad_id }}" style="color:inherit;text-decoration:none">{{ a.title }}</a></div>
-      <div class="price">{{ a.price | rs }}</div>
+      <div class="price">{{ a.price | rs }}{% if a.delisted %} <span class="muted">· no longer listed</span>{% endif %}</div>
       <div class="muted">{{ a.manufacture_year or '' }} · {{ a.condition or a.category }} · {{ a.location or '' }}</div>
       <div class="muted">{{ "{:,} km".format(a.mileage_km) if a.mileage_km }} · first seen {{ a.first_seen }}</div>
       <div class="muted">Source: <a href="{{ a.url }}" target="_blank" rel="noopener">{{ a.source }} ↗</a></div>

@@ -1,6 +1,6 @@
 """Small web UI over the scraped data.  Run:  python app.py  ->  http://127.0.0.1:5000"""
 import subprocess
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from flask import Flask, abort, g, redirect, render_template, request, url_for
@@ -42,6 +42,10 @@ def index():
         if f.get(col):
             where.append(f"{col}=:{col}")
             params[col] = f[col]
+    if f.get("listed") == "yes":
+        where.append("delisted IS NULL")
+    elif f.get("listed") == "no":
+        where.append("delisted IS NOT NULL")
     if f.get("q"):
         where.append("(title LIKE :q OR model LIKE :q)")
         params["q"] = f"%{f['q']}%"
@@ -70,7 +74,11 @@ def ad(ad_id):
     images = [r[0] for r in con.execute("SELECT url FROM images WHERE ad_id=?", (ad_id,))]
     history = con.execute("SELECT scrape_date, price FROM snapshots WHERE ad_id=? ORDER BY scrape_date",
                           (ad_id,)).fetchall()
-    return render_template("ad.html", ad=row, images=images, history=history)
+    prices = [h["price"] for h in history if h["price"]]
+    changes = [(a, b) for a, b in zip(prices, prices[1:]) if a != b]
+    days = (date.fromisoformat(row["last_seen"]) - date.fromisoformat(row["first_seen"])).days + 1
+    return render_template("ad.html", ad=row, images=images, history=history, days=days,
+                           changes=len(changes), drops=sum(b < a for a, b in changes))
 
 
 @app.route("/stats")
@@ -86,11 +94,11 @@ def stats():
         SELECT a.category,
                (SELECT total FROM site_totals t WHERE t.category = a.category
                 ORDER BY scrape_date DESC LIMIT 1) AS site_total,
-               SUM(a.detail_status != 'gone') AS active,
+               SUM(a.delisted IS NULL) AS active,
                SUM(a.detail_status = 'done') AS detailed,
                SUM(a.detail_status = 'pending') AS queued,
-               SUM(a.detail_status = 'gone') AS gone,
-               b.next_page, b.done AS backfill_done
+               SUM(a.delisted IS NOT NULL) AS gone,
+               b.next_page, b.done AS backfill_done, b.cycle
         FROM ads a LEFT JOIN backfill_state b USING(category) WHERE a.category IN ({ACTIVE})
         GROUP BY a.category ORDER BY a.category""").fetchall()
     paused = con.execute(f"""SELECT category, COUNT(*) n FROM ads WHERE category NOT IN ({ACTIVE})

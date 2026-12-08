@@ -1,16 +1,18 @@
 """Scraper for riyasewana.com vehicle ads. Three jobs, each with its own request budget:
 
   --fresh          new ads: read each category from page 1 and stop at the first page
-                   with no new (non-promoted) ads. Run every 6 hours.
-  --backfill N     older ads: read N listing pages in total, continuing where the last
-                   backfill stopped (position is corrected for ads added on top since).
+                   with no new (non-promoted) ads.
+  --sweep N        rolling pass over all listing pages: read N pages, continuing where the
+                   last run stopped (position is corrected for ads added on top since). The
+                   first pass collects older ads (backfill); later passes re-observe every
+                   listed ad, and ads missing for a whole pass are marked delisted.
   --details N      open up to N queued ads (newest first) for specs, images, description.
 
 Every ad seen on a listing page gets today's price recorded (one snapshot per ad per day).
 Requests are one at a time with random 3-8 s gaps and occasional longer pauses. On 403/429
 or repeated errors the run stops, keeping everything saved so far, and exits with code 2.
 
-Usage:  python scraper.py --fresh --details 600 [--backfill 40]
+Usage:  python scraper.py --fresh --details 600 [--sweep 230]
 """
 import argparse
 import datetime as dt
@@ -180,7 +182,7 @@ def save_listing_ad(con, ad, today):
                            mileage_km, thumbnail, first_seen, last_seen)
            VALUES (:ad_id, 'riyasewana', :category, :url, :title, :price, :manufacture_year, :location,
                    :mileage_km, :thumbnail, :today, :today)
-           ON CONFLICT(ad_id) DO UPDATE SET price=excluded.price, last_seen=excluded.last_seen,
+           ON CONFLICT(ad_id) DO UPDATE SET price=excluded.price, last_seen=excluded.last_seen, delisted=NULL,
                 title=excluded.title, location=COALESCE(location, excluded.location),
                 mileage_km=COALESCE(mileage_km, excluded.mileage_km)""",
         {**ad, "today": today})
@@ -234,35 +236,52 @@ def job_fresh(con, f, categories, max_pages, today):
         log.info("fresh %s: %d new ads, %d pages read", cat, new_regular, page)
 
 
-def job_backfill(con, f, categories, budget, today):
-    """Works through one category at a time until it reaches the last page."""
+def job_sweep(con, f, categories, budget, today):
+    """Reads every listing page of each category, over and over, a budget of pages per run.
+
+    The first pass is the backfill (collects older ads). Every later pass re-observes all listed ads:
+    a price snapshot for each, and ads not seen during a whole pass are marked delisted (sold or removed).
+    Categories with the fewest finished passes go first, so every category gets a full pass in turn.
+    """
     for cat in categories:
+        state(con, cat)
+    for cat in sorted(categories, key=lambda c: state(con, c)["cycle"]):
+        if budget <= 0:
+            break
         st = state(con, cat)
-        if st["done"] or budget <= 0:
-            continue
         # new ads pushed everything down since last time; step back 2 pages as overlap
-        page = max(1, st["next_page"] + st["shift_ads"] // PER_PAGE - 2)
+        page = 1 if st["next_page"] == 1 else max(1, st["next_page"] + st["shift_ads"] // PER_PAGE - 2)
         con.execute("UPDATE backfill_state SET shift_ads=0 WHERE category=?", (cat,))
-        start, added = page, 0
+        if page == 1:
+            con.execute("UPDATE backfill_state SET cycle_started=? WHERE category=?", (today, cat))
+        start, added, read = page, 0, 0
         while budget > 0:
             budget -= 1
             try:
                 soup = f.get(page_url(cat, page))
             except RuntimeError as e:
-                log.warning("backfill %s p%d: %s", cat, page, e)
+                log.warning("sweep %s p%d: %s", cat, page, e)
                 break
             ads = listing_ads(soup, cat, page) if soup else None
-            if ads is None:  # past the last page
-                con.execute("UPDATE backfill_state SET done=1, updated=? WHERE category=?", (today, cat))
+            if ads is None:  # past the last page: this pass is complete
+                started = con.execute("SELECT cycle_started FROM backfill_state WHERE category=?", (cat,)).fetchone()[0]
+                gone = 0
+                if started:  # only judge a pass that began at page 1
+                    gone = con.execute("""UPDATE ads SET delisted=? WHERE category=? AND delisted IS NULL
+                                          AND last_seen < ?""", (today, cat, started)).rowcount
+                con.execute("""UPDATE backfill_state SET next_page=1, done=1, cycle=cycle+1, cycle_started=NULL,
+                               updated=? WHERE category=?""", (today, cat))
+                con.commit()
+                log.info("sweep %s: pass complete (page %d is past the end), %d ads no longer listed", cat, page, gone)
                 break
             new_here = sum(save_listing_ad(con, ad, today) for ad in ads)
-            added += new_here
-            log.info("backfill %s p%d: %d new", cat, page, new_here)
+            added, read = added + new_here, read + 1
+            log.info("sweep %s p%d: %d new", cat, page, new_here)
             page += 1
             con.execute("UPDATE backfill_state SET next_page=?, updated=? WHERE category=?", (page, today, cat))
             con.commit()
         con.commit()
-        log.info("backfill %s: pages %d-%d, %d ads added", cat, start, page - 1, added)
+        log.info("sweep %s: %d pages read from page %d, %d new ads", cat, read, start, added)
 
 
 def job_details(con, f, limit, categories):
@@ -278,7 +297,8 @@ def job_details(con, f, limit, categories):
             log.warning("detail %s", e)
             continue
         if soup is None:
-            con.execute("UPDATE ads SET detail_status='gone' WHERE ad_id=?", (r["ad_id"],))
+            con.execute("UPDATE ads SET detail_status='gone', delisted=COALESCE(delisted, date('now')) WHERE ad_id=?",
+                        (r["ad_id"],))
             gone += 1
         else:
             save_detail(con, r["ad_id"], parse_detail(soup))
@@ -297,7 +317,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--fresh", action="store_true", help="collect new ads")
     p.add_argument("--fresh-max-pages", type=int, default=25, help="page cap per category for --fresh")
-    p.add_argument("--backfill", type=int, default=0, metavar="PAGES", help="listing pages for backfill")
+    p.add_argument("--sweep", "--backfill", type=int, default=0, metavar="PAGES", dest="sweep",
+                   help="listing pages for the rolling sweep (backfill on the first pass, re-observation after)")
     p.add_argument("--details", type=int, default=0, metavar="N", help="queued ads to open")
     p.add_argument("--categories", nargs="*", default=CATEGORIES)
     p.add_argument("--min-delay", type=float, default=3)
@@ -329,8 +350,8 @@ def main():
     try:
         if a.fresh:
             job_fresh(con, f, a.categories, a.fresh_max_pages, today)
-        if a.backfill:
-            job_backfill(con, f, a.categories, a.backfill, today)
+        if a.sweep:
+            job_sweep(con, f, a.categories, a.sweep, today)
         if a.details:
             job_details(con, f, a.details, a.categories)
     except Blocked as e:
