@@ -1,0 +1,28 @@
+name: Daily scrape
+
+on:
+  schedule:
+    - cron: "30 18 * * *"   # 18:30 UTC = 00:00 Sri Lanka time (UTC+5:30)
+  workflow_dispatch:         # allows a manual run from the Actions tab
+
+permissions:
+  contents: write            # to commit the updated database back
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python scraper.py --pages 3
+      - name: Commit database
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/vehicles.db
+          git diff --cached --quiet || git commit -m "data: scrape $(date -u +%F)"
+          git push

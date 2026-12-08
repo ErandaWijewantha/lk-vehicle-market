@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="two">
+  <div>
+    <h3>Per day, per category</h3>
+    <table><tr><th>Date</th><th>Category</th><th class="num">Ads seen</th><th class="num">New</th><th class="num">Avg price</th></tr>
+    {% for r in daily %}
+      <tr><td><a href="/?date={{ r.scrape_date }}">{{ r.scrape_date }}</a></td>
+          <td><a href="/?date={{ r.scrape_date }}&category={{ r.category }}">{{ r.category }}</a></td>
+          <td class="num">{{ r.n }}</td><td class="num">{{ r.new_ads }}</td><td class="num">{{ r.avg_price | rs }}</td></tr>
+    {% endfor %}
+    </table>
+  </div>
+  <div>
+    <h3>Top makes</h3>
+    <table><tr><th>Make</th><th class="num">Ads</th><th class="num">Avg price</th></tr>
+    {% for m in makes %}
+      <tr><td><a href="/?make={{ m.make }}">{{ m.make }}</a></td><td class="num">{{ m.n }}</td><td class="num">{{ m.avg_price | rs }}</td></tr>
+    {% endfor %}
+    </table>
+  </div>
+</div>
+{% endblock %}

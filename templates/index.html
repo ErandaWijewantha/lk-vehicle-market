@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+<form class="filters" method="get">
+  <input name="q" placeholder="Search title / model" value="{{ f.q or '' }}">
+  <select name="date"><option value="">Any scrape day</option>
+    {% for d in dates %}<option {{ 'selected' if f.date == d }}>{{ d }}</option>{% endfor %}</select>
+  {% for col in ['category', 'make', 'condition', 'fuel'] %}
+  <select name="{{ col }}"><option value="">All {{ col }}</option>
+    {% for o in options[col] %}<option {{ 'selected' if f[col] == o }}>{{ o }}</option>{% endfor %}</select>
+  {% endfor %}
+  <input type="number" name="year_min" placeholder="Year from" value="{{ f.year_min or '' }}">
+  <input type="number" name="year_max" placeholder="Year to" value="{{ f.year_max or '' }}">
+  <input type="number" name="price_min" placeholder="Min Rs." value="{{ f.price_min or '' }}">
+  <input type="number" name="price_max" placeholder="Max Rs." value="{{ f.price_max or '' }}">
+  <select name="sort">{% for k in sorts %}<option value="{{ k }}" {{ 'selected' if f.sort == k }}>{{ k.replace('_', ' ') }}</option>{% endfor %}</select>
+  <button>Filter</button> <a href="/" style="align-self:center">reset</a>
+</form>
+
+<p class="muted">{{ "{:,}".format(total) }} ads</p>
+<div class="grid">
+{% for a in ads %}
+  <div class="card">
+    <a href="/ad/{{ a.ad_id }}"><img src="{{ a.thumbnail or '' }}" alt="" loading="lazy"></a>
+    <div class="body">
+      <div><a href="/ad/{{ a.ad_id }}" style="color:inherit;text-decoration:none">{{ a.title }}</a></div>
+      <div class="price">{{ a.price | rs }}</div>
+      <div class="muted">{{ a.manufacture_year or '' }} · {{ a.condition or a.category }} · {{ a.location or '' }}</div>
+      <div class="muted">{{ "{:,} km".format(a.mileage_km) if a.mileage_km }} · first seen {{ a.first_seen }}</div>
+      <div class="muted">Source: <a href="{{ a.url }}" target="_blank" rel="noopener">{{ a.source }} ↗</a></div>
+    </div>
+  </div>
+{% else %}<p>No ads yet. Run <code>python scraper.py</code>.</p>
+{% endfor %}
+</div>
+
+{% if pages > 1 %}{% set args = request.args.to_dict() %}
+<div class="pager">
+  {% if page > 1 %}{% set _ = args.update(page=page-1) %}<a href="?{{ args | urlencode }}">← Prev</a>{% endif %}
+  <span>Page {{ page }} / {{ pages }}</span>
+  {% if page < pages %}{% set _ = args.update(page=page+1) %}<a href="?{{ args | urlencode }}">Next →</a>{% endif %}
+</div>{% endif %}
+{% endblock %}

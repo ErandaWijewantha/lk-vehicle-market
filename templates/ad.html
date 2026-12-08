@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="javascript:history.back()">← Back</a></p>
+<h2 style="margin:0">{{ ad.title }}</h2>
+<p class="price" style="font-size:20px">{{ ad.price | rs }}</p>
+<div class="two">
+  <table>
+    {% for label, key in [('Category','category'), ('Make','make'), ('Model','model'), ('Manufacture year','manufacture_year'),
+                          ('Register year','register_year'), ('Condition','condition'), ('Mileage (km)','mileage_km'),
+                          ('Gear','gear'), ('Fuel','fuel'), ('Engine (cc)','engine_cc'), ('Location','location'),
+                          ('Options','options'), ('Ad date','ad_date'), ('First seen','first_seen'), ('Last seen','last_seen')] %}
+    <tr><th>{{ label }}</th><td>{{ ad[key] if ad[key] is not none else '–' }}</td></tr>
+    {% endfor %}
+    <tr><th>Source</th><td>{{ ad.source }}</td></tr>
+    <tr><th>Source link</th><td><a href="{{ ad.url }}" target="_blank" rel="noopener" style="word-break:break-all">{{ ad.url }}</a></td></tr>
+  </table>
+  <div>
+    <h3 style="margin-top:0">Price history (one row per scrape day)</h3>
+    <table><tr><th>Date</th><th class="num">Price</th></tr>
+      {% for h in history %}<tr><td>{{ h.scrape_date }}</td><td class="num">{{ h.price | rs }}</td></tr>{% endfor %}
+    </table>
+    {% if ad.description %}<h3>Description</h3><pre>{{ ad.description }}</pre>{% endif %}
+  </div>
+</div>
+<h3>Images ({{ images | length }})</h3>
+<div class="gallery">{% for u in images %}<a href="{{ u }}" target="_blank"><img src="{{ u }}" loading="lazy" alt=""></a>{% endfor %}</div>
+{% endblock %}

@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LK Vehicle Market</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2330; --muted:#6b7280; --line:#e5e7eb; --accent:#1f6feb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:12px 24px; display:flex; gap:24px; align-items:center; }
+  header b { font-size:16px; }
+  header a { color:var(--muted); text-decoration:none; } header a:hover { color:var(--accent); }
+  main { max-width:1200px; margin:0 auto; padding:20px 24px; }
+  a { color:var(--accent); }
+  .filters { display:flex; flex-wrap:wrap; gap:8px; background:var(--card); padding:12px; border:1px solid var(--line); border-radius:8px; }
+  .filters input, .filters select, .filters button { padding:6px 8px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; }
+  .filters input[type=number] { width:100px; }
+  .filters button { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:14px; margin-top:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; text-decoration:none; color:inherit; }
+  .card:hover { border-color:var(--accent); }
+  .card img { width:100%; aspect-ratio:4/3; object-fit:cover; background:#eee; display:block; }
+  .card .body { padding:10px; }
+  .price { font-weight:600; font-variant-numeric:tabular-nums; }
+  .muted { color:var(--muted); font-size:12px; }
+  .pager { margin:20px 0; display:flex; gap:12px; align-items:center; }
+  table { border-collapse:collapse; background:var(--card); width:100%; border:1px solid var(--line); }
+  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .gallery { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:8px; }
+  .gallery img { width:100%; border-radius:6px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:20px; } @media (max-width:800px) { .two { grid-template-columns:1fr; } }
+  pre { white-space:pre-wrap; font:inherit; background:var(--card); border:1px solid var(--line); padding:12px; border-radius:8px; }
+</style>
+</head>
+<body>
+<header><b>🇱🇰 LK Vehicle Market</b><a href="/">Ads</a><a href="/stats">Daily stats</a></header>
+<main>{% block content %}{% endblock %}</main>
+</body>
+</html>
